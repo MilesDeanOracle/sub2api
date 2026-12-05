@@ -200,7 +200,7 @@
     <main>
       <!-- Hero -->
       <section class="landing-hero" aria-labelledby="landing-hero-title">
-        <div class="landing-texture" aria-hidden="true"></div>
+        <div class="landing-texture landing-texture--hero" aria-hidden="true"></div>
         <div class="landing-hero-content landing-container">
           <p class="landing-eyebrow">• {{ t('home.landing.badge') }}</p>
           <h1 id="landing-hero-title" class="landing-hero-title">
@@ -767,8 +767,7 @@ onUnmounted(() => {
   --landing-muted: #55555d;
   --landing-line: #e4e4e7;
   --landing-line-strong: #d4d4d8;
-  --tex-line: rgba(24, 24, 27, 0.065);
-  --tex-line-soft: rgba(24, 24, 27, 0.04);
+  --tex-dot: rgba(24, 24, 27, 0.16);
   background: var(--landing-bg);
   color: var(--landing-ink);
   font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
@@ -782,8 +781,7 @@ onUnmounted(() => {
   --landing-muted: #a1a1aa;
   --landing-line: #27272a;
   --landing-line-strong: #3f3f46;
-  --tex-line: rgba(244, 244, 245, 0.06);
-  --tex-line-soft: rgba(244, 244, 245, 0.035);
+  --tex-dot: rgba(244, 244, 245, 0.17);
 }
 
 .landing-container {
@@ -1018,43 +1016,35 @@ onUnmounted(() => {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 42%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 42%, #000 100%);
 }
 
-.landing-texture::before,
-.landing-texture::after {
+/* 细点阵：单个 24px tile 平铺，边缘渐隐，稳定且没有摩尔纹 */
+.landing-texture::before {
   content: '';
   position: absolute;
   inset: 0;
-  pointer-events: none;
+  background-image: radial-gradient(circle, var(--tex-dot) 1px, transparent 1.2px);
+  background-position: 50% 50%;
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(120% 95% at 50% 40%, #000 25%, transparent 88%);
+  mask-image: radial-gradient(120% 95% at 50% 40%, #000 25%, transparent 88%);
+  opacity: 0.8;
 }
 
-/* 可平铺的波纹 tile：只需栅格化一个 220px 高的块 */
-.landing-texture::before {
-  background-image:
-    radial-gradient(ellipse 130% 150px at 50% 220px, transparent 93.5%, var(--tex-line) 94%, transparent 94.5%),
-    radial-gradient(ellipse 115% 190px at 42% 220px, transparent 94.5%, var(--tex-line-soft) 95%, transparent 95.5%),
-    radial-gradient(ellipse 150% 120px at 58% 220px, transparent 92.5%, var(--tex-line-soft) 93%, transparent 93.5%);
-  background-size: 100% 220px;
-  background-repeat: repeat-y;
-}
-
-.landing-texture::after {
-  background-image: repeating-linear-gradient(
-    104deg,
-    var(--tex-line-soft) 0 1px,
-    transparent 1px 9px
+.landing-texture--hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    48% 36% at 50% 27%,
+    color-mix(in srgb, var(--landing-bg) 90%, transparent),
+    transparent 72%
   );
-  opacity: 0.35;
+  pointer-events: none;
 }
 
 .landing-texture--soft::before {
   opacity: 0.45;
-}
-
-.landing-texture--soft::after {
-  opacity: 0.25;
 }
 
 /* ---------- Sections ---------- */
@@ -1316,10 +1306,10 @@ onUnmounted(() => {
   z-index: 1;
 }
 
-.landing-texture--section {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
-  opacity: 0.6;
+.landing-texture--section::before {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  opacity: 0.65;
 }
 
 .landing-advantages-grid {
