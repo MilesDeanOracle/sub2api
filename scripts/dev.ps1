@@ -1,5 +1,5 @@
 ﻿# make dev (Windows)：先通过 SSH 隧道把远程后端服务转发到本机，再启动前端开发服务器。
-# 用法：make dev [后端端口]（如 make dev 8099，不传则使用下方 $RemotePort 默认值）
+# 用法：make dev port=8090（也兼容 make dev 8099 / make dev PORT=8090，不传则使用下方 $RemotePort 默认值）
 # 流程与 scripts/dev.sh 一致（Linux/macOS 使用 dev.sh）：
 #   1. 提示输入 SSH 用户名（密码由 ssh 在连接时提示输入，脚本不保存密码）
 #   2. 后台建立隧道 127.0.0.1:8099 -> 隧道服务器 154.51.40.64 上的后端服务

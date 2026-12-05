@@ -70,6 +70,7 @@ pnpm --dir frontend run test:run
 ```bash
 make dev-local        # 本地起前后端开发服务（连本地 PostgreSQL / Redis）
 make dev              # SSH 隧道连远程后端 + 本地前端
+make dev port=8090    # 同上，指定生产服务端口为 8090
 make build            # 编译前后端
 make test             # 全部测试
 make test-backend     # 后端测试（也可 cd backend && go test -tags=unit ./...）
