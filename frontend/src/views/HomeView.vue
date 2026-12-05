@@ -890,14 +890,14 @@ onUnmounted(() => {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  min-height: 760px;
+  min-height: 540px;
   background: radial-gradient(110% 78% at 50% 0%, var(--landing-bg) 0%, var(--landing-soft) 100%);
 }
 
 .landing-hero-content {
   position: relative;
   z-index: 1;
-  padding-block: 56px 140px;
+  padding-block: 56px 64px;
   text-align: center;
 }
 
