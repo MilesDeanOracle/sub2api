@@ -209,6 +209,9 @@ import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
 import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
+import { ensureElementPlus } from '@/plugins/element-plus'
+
+ensureElementPlus()
 
 const { t } = useI18n()
 const appStore = useAppStore()

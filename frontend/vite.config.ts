@@ -124,6 +124,13 @@ export default defineConfig(({ mode }) => {
               return undefined
             }
 
+            // element-plus 只被资源池、渠道监控两个懒加载页面使用，
+            // 由页面 setup 中的 ensureElementPlus() 延迟注册。这里同样交给
+            // Rollup 自然分块，避免进入首屏 vendor。
+            if (/[\\/]node_modules[\\/](element-plus|@element-plus)[\\/]/.test(id)) {
+              return undefined
+            }
+
             // 其余第三方库全部并入单一 vendor 块。
             // 按包名细分会造成跨 chunk 循环引用（如 vue 生态 ↔ 工具库），
             // 运行时报 "Cannot access 'xx' before initialization" 白屏；

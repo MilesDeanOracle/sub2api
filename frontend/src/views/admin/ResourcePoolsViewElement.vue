@@ -403,6 +403,9 @@ import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.
 import type { SelectOption } from '@/components/common/Select.vue'
 import GroupsView from './GroupsView.vue'
 import { accountGroupFilter, buildResourcePoolQuery, parseResourcePoolRoute } from './resourcePoolRoute'
+import { ensureElementPlus } from '@/plugins/element-plus'
+
+ensureElementPlus()
 
 type PoolSelection = { scope: 'all' | 'ungrouped' | 'issues' | 'group'; groupId?: number }
 type AccountModal = 'edit' | 'test' | 'stats'

@@ -13,6 +13,13 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // Element Plus 的样式由 @/plugins/element-plus 延迟导入；
+    // 内联后由 Vite 处理其 CSS，避免 Node 直接加载 .css 报错。
+    server: {
+      deps: {
+        inline: ['element-plus', '@element-plus/icons-vue']
+      }
+    },
     setupFiles: ['./src/__tests__/setup.ts'],
     include: ['src/**/*.{test,spec}.{js,ts,jsx,tsx}'],
     exclude: ['node_modules', 'dist'],
