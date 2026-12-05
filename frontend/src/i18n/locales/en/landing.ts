@@ -136,6 +136,69 @@ export default {
       description: 'Sign up now and get free trial credits to experience seamless AI access',
       button: 'Sign Up Free'
     },
+    landing: {
+      navHome: 'Home',
+      navCapabilities: 'Capabilities',
+      navModels: 'Models',
+      navConsole: 'Console',
+      menuOpen: 'Open menu',
+      menuClose: 'Close menu',
+      badge: 'AI API GATEWAY',
+      heroKicker: 'Enterprise-grade reliability',
+      heroTitle: 'Full-speed AI capability',
+      heroDescriptionLine1: 'Aggregate GPT, Claude, Gemini and other leading model APIs.',
+      heroDescriptionLine2: 'Transparent billing and familiar clients, with no changes to your code.',
+      heroSecondaryCta: 'Setup guide',
+      introEyebrow: '01 / ONE GATEWAY',
+      introTitleLine1: 'One endpoint,',
+      introTitleLine2: 'one familiar workflow.',
+      introDescription: 'Connect apps and AI clients through a single gateway, without touching your business code.',
+      introPoint1: 'GPT, Claude and Gemini behind one endpoint',
+      introPoint2: 'Transparent billing at a lower cost',
+      introPoint3: 'Works with the AI clients you already use',
+      clientSupport: 'Works with',
+      clientMore: 'More',
+      introNote: 'Usage-based billing. Availability and pricing are listed in the model plaza.',
+      protocolTabsLabel: 'API protocol examples',
+      exampleNote: 'Example payloads · not live requests',
+      protocolFooter: 'One endpoint · many protocols',
+      advantagesEyebrow: '02 / BUILT FOR YOUR STACK',
+      advantagesTitle: 'Less integration work, clearer management.',
+      advantagesDescription: 'Clear, consistent infrastructure for developers, enterprise teams and AI platform operators.',
+      features: {
+        unified: {
+          title: 'Unified access',
+          description: 'One gateway across model protocols. Less interface drift, one consistent integration.'
+        },
+        stable: {
+          title: 'Reliable by design',
+          description: 'A stable base for apps and platforms, so your team can focus on the product.'
+        },
+        billing: {
+          title: 'Transparent billing',
+          description: 'See request usage and cost clearly, and spend less on models. Pricing stays visible.'
+        },
+        migration: {
+          title: 'Low-cost migration',
+          description: 'No code changes required. Keep your current clients and multi-protocol setup.'
+        }
+      },
+      modelsEyebrow: '03 / MODELS, CONNECTED',
+      modelsTitle: 'Leading AI models, one consistent experience.',
+      modelsDescription: 'Connect GPT, Claude and Gemini through one gateway and keep the same workflow.',
+      modelSeries: 'Model family',
+      modelDesc: 'Reach it through the gateway and pick the protocol that fits your app.',
+      modelTagChat: 'Chat',
+      modelTagText: 'Text generation',
+      modelDemo: 'Example · pending',
+      modelSpeed: 'Latency',
+      modelsNote: 'Availability, capabilities and pricing follow the model plaza. The cards above are illustrative, not live status.',
+      modelsCta: 'Explore models',
+      ctaEyebrow: 'YOUR NEXT REQUEST STARTS HERE',
+      ctaTitle: 'Bring AI back to one endpoint.',
+      ctaDescription: 'Keep managing in the dashboard, or read the docs to get started.',
+      ctaSmall: 'Familiar tools, a clearer connection.'
+    },
     footer: {
       allRightsReserved: 'All rights reserved.'
     }

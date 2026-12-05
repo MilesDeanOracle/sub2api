@@ -98,153 +98,405 @@
     </footer>
   </div>
 
-  <!-- Default Home: 沉浸式粒子首页 -->
-  <div
-    v-else
-    data-testid="immersive-home"
-    class="relative flex h-screen flex-col overflow-hidden"
-    :class="isDark ? 'immersive-dark' : 'immersive-light'"
-  >
-    <!-- 粒子画布：漂浮 ↔ 聚合成 Logo，鼠标牵引涟漪 -->
-    <canvas ref="particleCanvas" class="absolute inset-0 h-full w-full"></canvas>
-
-    <!-- 顶部导航 -->
-    <header class="relative z-20 flex items-center justify-between px-5 py-4 sm:px-8">
-      <router-link :to="'/home'" class="flex min-w-0 items-center gap-3">
-        <img
-          :src="siteLogo || '/logo.svg'"
-          alt="Logo"
-          class="h-9 w-9 shrink-0 rounded-xl object-contain"
-        />
-        <span class="min-w-0 truncate text-base font-semibold tracking-wide"
-          :class="isDark ? 'text-white' : 'text-slate-900'">
-          {{ siteName }}
-        </span>
-      </router-link>
-      <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <LocaleSwitcher />
-        <a
-          v-if="docUrl"
-          :href="docUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="flex h-9 w-9 items-center justify-center rounded-lg transition-colors"
-          :class="isDark ? 'text-white/60 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'"
-          :title="t('home.viewDocs')"
-        >
-          <Icon name="book" size="md" />
-        </a>
-        <button
-          class="flex h-9 w-9 items-center justify-center rounded-lg transition-colors"
-          :class="isDark ? 'text-white/60 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900'"
-          :title="isDark ? t('home.switchToLight') : t('home.switchToDark')"
-          @click="toggleTheme"
-        >
-          <Icon v-if="isDark" name="sun" size="md" />
-          <Icon v-else name="moon" size="md" />
-        </button>
-        <router-link
-          :to="isAuthenticated ? dashboardPath : '/login'"
-          class="ml-1 inline-flex h-9 items-center justify-center rounded-lg px-4 text-sm font-medium transition-all"
-          :class="isDark
-            ? 'bg-white text-slate-900 hover:bg-white/85'
-            : 'bg-slate-900 text-white hover:bg-slate-800'"
-        >
-          {{ isAuthenticated ? t('home.dashboard') : t('home.login') }}
+  <!-- Landing Home: 黑白极简产品首页 -->
+  <div v-else id="top" ref="rootEl" data-testid="landing-home" class="landing-home min-h-screen">
+    <header class="landing-header">
+      <div class="landing-container flex h-20 items-center justify-between gap-4">
+        <router-link to="/home" class="flex min-w-0 items-center gap-2.5">
+          <img
+            :src="siteLogo || '/logo.svg'"
+            alt=""
+            width="32"
+            height="32"
+            class="h-8 w-8 shrink-0 rounded-lg object-contain"
+          />
+          <span class="truncate text-[15px] font-semibold tracking-wide">{{ siteName }}</span>
         </router-link>
+
+        <nav class="hidden items-center gap-7 lg:flex" :aria-label="t('home.landing.navHome')">
+          <a href="#top" class="landing-nav-link">{{ t('home.landing.navHome') }}</a>
+          <a href="#gateway" class="landing-nav-link">{{ t('home.landing.navCapabilities') }}</a>
+          <a href="#models" class="landing-nav-link">{{ t('home.landing.navModels') }}</a>
+          <router-link :to="dashboardPath" class="landing-nav-link">{{ t('home.landing.navConsole') }}</router-link>
+          <a
+            v-if="docUrl"
+            :href="docUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="landing-nav-link"
+          >{{ t('home.docs') }}</a>
+          <router-link
+            v-if="publicTransitEnabled"
+            to="/public/transit"
+            class="landing-nav-link"
+          >{{ t('publicTransit.nav') }}</router-link>
+        </nav>
+
+        <div class="flex shrink-0 items-center gap-1.5">
+          <LocaleSwitcher />
+          <a
+            v-if="docUrl"
+            :href="docUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="landing-icon-btn"
+            :title="t('home.viewDocs')"
+          >
+            <Icon name="book" size="md" />
+          </a>
+          <button
+            type="button"
+            class="landing-icon-btn"
+            :title="isDark ? t('home.switchToLight') : t('home.switchToDark')"
+            :aria-label="isDark ? t('home.switchToLight') : t('home.switchToDark')"
+            @click="toggleTheme"
+          >
+            <Icon v-if="isDark" name="sun" size="md" />
+            <Icon v-else name="moon" size="md" />
+          </button>
+          <button
+            type="button"
+            data-testid="mobile-menu-toggle"
+            class="landing-icon-btn landing-menu-btn"
+            :aria-label="mobileMenuOpen ? t('home.landing.menuClose') : t('home.landing.menuOpen')"
+            :aria-expanded="mobileMenuOpen"
+            @click="mobileMenuOpen = !mobileMenuOpen"
+          >
+            <Icon :name="mobileMenuOpen ? 'x' : 'menu'" size="md" />
+          </button>
+          <router-link
+            :to="isAuthenticated ? dashboardPath : '/login'"
+            class="landing-login ml-1 inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-4 text-sm font-medium"
+          >
+            {{ isAuthenticated ? t('home.dashboard') : t('home.login') }}
+          </router-link>
+        </div>
+      </div>
+
+      <div v-if="mobileMenuOpen" data-testid="mobile-menu" class="landing-mobile-menu lg:hidden">
+        <nav class="landing-container grid gap-1 py-4">
+          <a href="#top" class="landing-mobile-link" @click="mobileMenuOpen = false">{{ t('home.landing.navHome') }}</a>
+          <a href="#gateway" class="landing-mobile-link" @click="mobileMenuOpen = false">{{ t('home.landing.navCapabilities') }}</a>
+          <a href="#models" class="landing-mobile-link" @click="mobileMenuOpen = false">{{ t('home.landing.navModels') }}</a>
+          <router-link :to="dashboardPath" class="landing-mobile-link" @click="mobileMenuOpen = false">{{ t('home.landing.navConsole') }}</router-link>
+          <a
+            v-if="docUrl"
+            :href="docUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="landing-mobile-link"
+            @click="mobileMenuOpen = false"
+          >{{ t('home.docs') }}</a>
+          <router-link
+            v-if="publicTransitEnabled"
+            to="/public/transit"
+            class="landing-mobile-link"
+            @click="mobileMenuOpen = false"
+          >{{ t('publicTransit.nav') }}</router-link>
+        </nav>
       </div>
     </header>
 
-    <!-- 主视觉：文字垂直居中，粒子 Logo 在其后方作大背景 -->
-    <main class="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10 text-center">
-      <p class="immersive-halo mb-5 text-xs font-medium uppercase tracking-[0.35em] sm:text-sm"
-        :class="isDark ? 'text-white/40' : 'text-slate-500'">
-        · {{ siteName }} · {{ t('home.immersion.tagline') }} ·
-      </p>
+    <main>
+      <!-- Hero -->
+      <section class="landing-hero" aria-labelledby="landing-hero-title">
+        <div class="landing-texture" aria-hidden="true"></div>
+        <div class="landing-hero-content landing-container">
+          <p class="landing-eyebrow">• {{ t('home.landing.badge') }}</p>
+          <h1 id="landing-hero-title" class="landing-hero-title">
+            <span class="landing-hero-kicker">{{ t('home.landing.heroKicker') }}</span>
+            <strong>{{ t('home.landing.heroTitle') }}</strong>
+          </h1>
+          <p class="landing-description landing-hero-description">
+            {{ t('home.landing.heroDescriptionLine1') }}<br />
+            {{ t('home.landing.heroDescriptionLine2') }}
+          </p>
+          <div class="landing-actions">
+            <router-link
+              :to="isAuthenticated ? dashboardPath : '/login'"
+              class="landing-btn landing-btn-primary"
+            >
+              {{ isAuthenticated ? t('home.goToDashboard') : t('home.getStarted') }}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M7 17 17 7" />
+                <path d="M7 7h10v10" />
+              </svg>
+            </router-link>
+            <a
+              v-if="docUrl"
+              :href="docUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="landing-btn landing-btn-secondary"
+            >{{ t('home.landing.heroSecondaryCta') }}</a>
+            <router-link
+              v-else-if="showModelPlazaEntry"
+              to="/model-plaza"
+              class="landing-btn landing-btn-secondary"
+            >{{ t('home.landing.modelsCta') }}</router-link>
+          </div>
+          <p class="landing-protocol-hint">
+            <span>GPT</span><span aria-hidden="true">|</span>
+            <span>CLAUDE</span><span aria-hidden="true">|</span>
+            <span>GEMINI</span><span aria-hidden="true">|</span>
+            <span>ONE ENDPOINT</span>
+          </p>
+        </div>
+      </section>
 
-      <!-- 轮播标语（强调词高亮） -->
-      <Transition name="slogan" mode="out-in">
-        <h1 :key="sloganIndex"
-          class="immersive-halo max-w-4xl text-balance text-4xl font-bold leading-tight tracking-tight sm:text-5xl lg:text-6xl"
-          :class="isDark ? 'text-white' : 'text-slate-900'"
-        >
-          <template v-for="(seg, i) in currentSlogan" :key="i">
-            <span v-if="seg.accent" class="immersive-accent">{{ t(seg.k) }}</span>
-            <span v-else>{{ t(seg.k) }}</span>
-          </template>
-        </h1>
-      </Transition>
+      <!-- Introduction -->
+      <section id="gateway" class="landing-section landing-reveal">
+        <div class="landing-container">
+          <header class="landing-section-heading">
+            <p class="landing-eyebrow">{{ t('home.landing.introEyebrow') }}</p>
+            <h2 class="landing-heading">
+              {{ t('home.landing.introTitleLine1') }}<br />{{ t('home.landing.introTitleLine2') }}
+            </h2>
+            <p class="landing-description">{{ t('home.landing.introDescription') }}</p>
+          </header>
+
+          <div class="landing-intro-grid">
+            <div class="landing-intro-side">
+              <ul class="landing-checklist">
+                <li v-for="point in introPoints" :key="point">
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4.5 12.75l6 6 9-13.5" />
+                  </svg>
+                  <span>{{ point }}</span>
+                </li>
+              </ul>
+
+              <div class="landing-client-support">
+                <h3>{{ t('home.landing.clientSupport') }}</h3>
+                <div class="landing-badges">
+                  <span>Cherry Studio</span>
+                  <span>CC Switch</span>
+                  <span>LobeChat</span>
+                  <span>OpenWebUI</span>
+                  <a
+                    v-if="docUrl"
+                    :href="docUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >{{ t('home.landing.clientMore') }}</a>
+                  <span v-else>{{ t('home.landing.clientMore') }}</span>
+                </div>
+              </div>
+
+              <p class="landing-small">{{ t('home.landing.introNote') }}</p>
+            </div>
+
+            <div class="landing-protocol">
+              <div class="landing-protocol-toolbar">
+                <div class="landing-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+                <div class="landing-tabs" role="tablist" :aria-label="t('home.landing.protocolTabsLabel')">
+                  <button
+                    v-for="(protocol, index) in protocolExamples"
+                    :id="`protocol-tab-${protocol.id}`"
+                    :key="protocol.id"
+                    :data-testid="`protocol-tab-${protocol.id}`"
+                    type="button"
+                    role="tab"
+                    class="landing-tab"
+                    :aria-selected="activeProtocolId === protocol.id"
+                    :aria-controls="`protocol-panel-${protocol.id}`"
+                    :tabindex="activeProtocolId === protocol.id ? 0 : -1"
+                    @click="activeProtocolId = protocol.id"
+                    @keydown="moveProtocolFocus($event, index)"
+                  >{{ protocol.label }}</button>
+                </div>
+              </div>
+
+              <div
+                :id="`protocol-panel-${activeProtocol.id}`"
+                :key="activeProtocol.id"
+                data-testid="protocol-panel"
+                class="landing-protocol-panel"
+                role="tabpanel"
+                :aria-labelledby="`protocol-tab-${activeProtocol.id}`"
+              >
+                <div class="landing-endpoint">
+                  <span>POST</span>
+                  <code>{{ activeProtocol.endpoint }}</code>
+                  <span class="landing-status">200 OK</span>
+                </div>
+                <div class="landing-code">
+                  <p class="landing-code-label">REQUEST</p>
+                  <pre><code>{{ activeProtocol.request }}</code></pre>
+                </div>
+                <div class="landing-code landing-response">
+                  <p class="landing-code-label">RESPONSE</p>
+                  <pre><code>{{ activeProtocol.response }}</code></pre>
+                </div>
+              </div>
+
+              <div class="landing-protocol-footer">
+                <span>{{ t('home.landing.exampleNote') }}</span>
+                <span>{{ t('home.landing.protocolFooter') }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Advantages -->
+      <section class="landing-section landing-advantages landing-reveal">
+        <div class="landing-container">
+          <header class="landing-section-heading">
+            <p class="landing-eyebrow">{{ t('home.landing.advantagesEyebrow') }}</p>
+            <h2 class="landing-heading">{{ t('home.landing.advantagesTitle') }}</h2>
+            <p class="landing-description">{{ t('home.landing.advantagesDescription') }}</p>
+          </header>
+
+          <div class="landing-advantages-grid">
+            <article
+              v-for="feature in featureCards"
+              :key="feature.title"
+              class="landing-card landing-feature-card"
+            >
+              <Icon :name="feature.icon" size="lg" />
+              <h3>{{ feature.title }}</h3>
+              <p>{{ feature.description }}</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Models -->
+      <section id="models" class="landing-section landing-reveal">
+        <div class="landing-container">
+          <header class="landing-section-heading">
+            <p class="landing-eyebrow">{{ t('home.landing.modelsEyebrow') }}</p>
+            <h2 class="landing-heading">{{ t('home.landing.modelsTitle') }}</h2>
+            <p class="landing-description">{{ t('home.landing.modelsDescription') }}</p>
+          </header>
+
+          <div class="landing-model-grid">
+            <article
+              v-for="model in landingModels"
+              :key="model.platform"
+              class="landing-card landing-model-card"
+            >
+              <div class="landing-model-top">
+                <span class="landing-model-avatar">
+                  <PlatformIcon :platform="model.platform" size="sm" />
+                </span>
+                <span class="landing-badge">{{ t('home.landing.modelSeries') }}</span>
+              </div>
+              <h3>{{ model.name }}</h3>
+              <p class="landing-description">{{ t('home.landing.modelDesc') }}</p>
+              <div class="landing-model-tags">
+                <span>{{ t('home.landing.modelTagChat') }}</span>
+                <span>{{ t('home.landing.modelTagText') }}</span>
+              </div>
+              <div class="landing-model-status">
+                <span><i aria-hidden="true"></i>{{ t('home.landing.modelDemo') }}</span>
+                <span>{{ t('home.landing.modelSpeed') }}<strong>—</strong></span>
+              </div>
+            </article>
+          </div>
+
+          <div class="landing-model-note">
+            <p class="landing-small">{{ t('home.landing.modelsNote') }}</p>
+            <router-link
+              v-if="showModelPlazaEntry"
+              to="/model-plaza"
+              class="landing-btn landing-btn-secondary landing-btn-sm"
+            >
+              {{ t('home.landing.modelsCta') }}
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M7 17 17 7" />
+                <path d="M7 7h10v10" />
+              </svg>
+            </router-link>
+          </div>
+        </div>
+      </section>
 
       <!-- CTA -->
-      <div class="mt-10 flex flex-wrap items-center justify-center gap-4">
-        <router-link
-          :to="isAuthenticated ? dashboardPath : '/login'"
-          class="group inline-flex h-12 items-center gap-2 rounded-xl px-7 text-base font-semibold shadow-lg transition-all hover:-translate-y-0.5"
-          :class="isDark
-            ? 'bg-gradient-to-r from-white to-slate-200 text-slate-900 shadow-white/10 hover:shadow-white/20'
-            : 'bg-gradient-to-r from-primary-600 to-primary-500 text-white shadow-primary-600/30 hover:shadow-primary-600/40'"
-        >
-          {{ isAuthenticated ? t('home.goToDashboard') : t('home.getStarted') }}
-          <span class="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>
-        </router-link>
-        <router-link
-          v-if="showModelPlazaEntry"
-          to="/model-plaza"
-          class="inline-flex h-12 items-center gap-2 rounded-xl border px-7 text-base font-medium transition-all hover:-translate-y-0.5"
-          :class="isDark
-            ? 'border-white/20 text-white/85 hover:border-white/40 hover:bg-white/5'
-            : 'border-slate-900/15 text-slate-700 hover:border-slate-900/30 hover:bg-slate-900/5'"
-        >
-          {{ t('home.immersion.exploreModels') }}
-          <span>＋</span>
-        </router-link>
-        <router-link
-          v-if="publicTransitEnabled"
-          to="/public/transit"
-          class="inline-flex h-12 items-center gap-2 rounded-xl border px-7 text-base font-medium transition-all hover:-translate-y-0.5"
-          :class="isDark
-            ? 'border-white/20 text-white/85 hover:border-white/40 hover:bg-white/5'
-            : 'border-slate-900/15 text-slate-700 hover:border-slate-900/30 hover:bg-slate-900/5'"
-        >
-          {{ t('publicTransit.nav') }}
-        </router-link>
-      </div>
+      <section class="landing-cta landing-reveal">
+        <div class="landing-texture landing-texture--soft" aria-hidden="true"></div>
+        <div class="landing-cta-content landing-container">
+          <p class="landing-eyebrow">{{ t('home.landing.ctaEyebrow') }}</p>
+          <h2 class="landing-heading">{{ t('home.landing.ctaTitle') }}</h2>
+          <p class="landing-description">{{ t('home.landing.ctaDescription') }}</p>
+          <p class="landing-cta-small">{{ t('home.landing.ctaSmall') }}</p>
+          <router-link
+            :to="isAuthenticated ? dashboardPath : '/login'"
+            class="landing-btn landing-btn-primary"
+          >
+            {{ isAuthenticated ? t('home.goToDashboard') : t('home.getStarted') }}
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M7 17 17 7" />
+              <path d="M7 7h10v10" />
+            </svg>
+          </router-link>
+        </div>
+      </section>
+    </main>
 
-      <!-- 支持的模型 -->
-      <div class="mt-14 flex flex-wrap items-center justify-center gap-x-8 gap-y-4">
-        <span class="text-xs uppercase tracking-widest"
-          :class="isDark ? 'text-white/35' : 'text-slate-400'">
-          {{ t('home.immersion.supportedModels') }}
-        </span>
-        <div class="flex items-center gap-7">
-          <div v-for="p in supportedPlatforms" :key="p.platform"
-            class="flex items-center gap-1.5 opacity-70 transition-opacity hover:opacity-100"
-            :class="isDark ? 'text-white/80' : 'text-slate-700'">
-            <PlatformIcon :platform="p.platform" size="sm" />
-            <span class="text-sm font-medium">{{ p.label }}</span>
+    <footer class="landing-footer">
+      <div class="landing-container">
+        <div class="landing-footer-inner">
+          <span>&copy; {{ currentYear }} {{ siteName }}. {{ t('home.footer.allRightsReserved') }}</span>
+          <div class="flex flex-wrap items-center gap-4">
+            <a
+              v-if="docUrl"
+              :href="docUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="landing-footer-link"
+            >{{ t('home.docs') }}</a>
+            <router-link :to="dashboardPath" class="landing-footer-link">{{ t('home.landing.navConsole') }}</router-link>
           </div>
         </div>
       </div>
-    </main>
-
-    <!-- 两侧竖排装饰文字 -->
-    <span class="immersive-side left-6" :class="isDark ? 'text-white/15' : 'text-slate-900/15'">ONE GATEWAY · ALL MODELS</span>
-    <span class="immersive-side right-6" :class="isDark ? 'text-white/15' : 'text-slate-900/15'">API FIRST · PAY AS YOU GO</span>
-
-    <!-- 页脚 -->
-    <footer class="relative z-20 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-6 pb-5 text-xs"
-      :class="isDark ? 'text-white/30' : 'text-slate-400'">
-      <span>&copy; {{ currentYear }} {{ siteName }} · {{ t('home.footer.allRightsReserved') }}</span>
-      <a v-if="docUrl" :href="docUrl" target="_blank" rel="noopener noreferrer"
-        class="transition-colors" :class="isDark ? 'hover:text-white/60' : 'hover:text-slate-600'">
-        {{ t('home.docs') }}
-      </a>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
@@ -295,625 +547,182 @@ const dashboardPath = computed(() => isAdmin.value ? '/admin/dashboard' : '/dash
 // Current year for footer
 const currentYear = computed(() => new Date().getFullYear())
 
-// ==================== 沉浸式首页：标语轮播 ====================
-interface SloganSegment {
-  k: string
-  accent?: boolean
+// ==================== Landing: navigation ====================
+const mobileMenuOpen = ref(false)
+
+// ==================== Landing: content ====================
+interface ProtocolExample {
+  id: string
+  label: string
+  endpoint: string
+  request: string
+  response: string
 }
 
-const slogans = computed<SloganSegment[][]>(() => [
-  [
-    { k: 'home.immersion.slogans.s1a', accent: true },
-    { k: 'home.immersion.slogans.s1b' },
-    { k: 'home.immersion.slogans.s1c', accent: true },
-    { k: 'home.immersion.slogans.s1d' }
+const protocolExamples: ProtocolExample[] = [
+  {
+    id: 'chat',
+    label: 'Chat',
+    endpoint: '/v1/chat/completions',
+    request: `{
+  "model": "gpt-4.1",
+  "messages": [
+    { "role": "user", "content": "Hello!" }
   ],
-  [
-    { k: 'home.immersion.slogans.s2a' },
-    { k: 'home.immersion.slogans.s2b', accent: true },
-    { k: 'home.immersion.slogans.s2c' },
-    { k: 'home.immersion.slogans.s2d', accent: true },
-    { k: 'home.immersion.slogans.s2e' }
-  ],
-  [
-    { k: 'home.immersion.slogans.s3a' },
-    { k: 'home.immersion.slogans.s3b', accent: true },
-    { k: 'home.immersion.slogans.s3c' },
-    { k: 'home.immersion.slogans.s3d', accent: true },
-    { k: 'home.immersion.slogans.s3e' }
-  ],
-  [
-    { k: 'home.immersion.slogans.s4a' },
-    { k: 'home.immersion.slogans.s4b', accent: true },
-    { k: 'home.immersion.slogans.s4c' },
-    { k: 'home.immersion.slogans.s4d', accent: true },
-    { k: 'home.immersion.slogans.s4e' }
+  "stream": false
+}`,
+    response: `{
+  "choices": [{
+    "message": {
+      "role": "assistant",
+      "content": "Hello! How can I help you today?"
+    }
+  }],
+  "usage": { "total_tokens": 24 }
+}`
+  },
+  {
+    id: 'responses',
+    label: 'Responses',
+    endpoint: '/v1/responses',
+    request: `{
+  "model": "gpt-4.1",
+  "input": "Hello!",
+  "stream": false
+}`,
+    response: `{
+  "output": [{
+    "type": "message",
+    "content": [{
+      "type": "output_text",
+      "text": "Hello! How can I help you today?"
+    }]
+  }],
+  "usage": { "total_tokens": 24 }
+}`
+  },
+  {
+    id: 'claude',
+    label: 'Claude',
+    endpoint: '/v1/messages',
+    request: `{
+  "model": "claude-sonnet-4-20250514",
+  "max_tokens": 256,
+  "messages": [
+    { "role": "user", "content": "Hello!" }
   ]
-])
-
-const sloganIndex = ref(0)
-const currentSlogan = computed(() => slogans.value[sloganIndex.value] ?? [])
-
-const supportedPlatforms = [
-  { platform: 'openai', label: 'ChatGPT' },
-  { platform: 'anthropic', label: 'Claude' },
-  { platform: 'gemini', label: 'Gemini' },
-  { platform: 'grok', label: 'Grok' }
+}`,
+    response: `{
+  "type": "message",
+  "role": "assistant",
+  "content": [{
+    "type": "text",
+    "text": "Hello! How can I help you today?"
+  }],
+  "usage": { "input_tokens": 12, "output_tokens": 12 }
+}`
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    endpoint: '/v1beta/models/gemini-2.5-flash:generateContent',
+    request: `{
+  "contents": [{
+    "parts": [{ "text": "Hello!" }]
+  }]
+}`,
+    response: `{
+  "candidates": [{
+    "content": {
+      "parts": [{ "text": "Hello! How can I help you today?" }]
+    }
+  }],
+  "usageMetadata": { "totalTokenCount": 24 }
+}`
+  }
 ]
 
-const SLOGAN_INTERVAL_MS = 5000
-let sloganTimer: ReturnType<typeof setInterval> | undefined
+const activeProtocolId = ref(protocolExamples[0].id)
+const activeProtocol = computed(
+  () => protocolExamples.find((protocol) => protocol.id === activeProtocolId.value) ?? protocolExamples[0],
+)
 
-const startSloganRotation = () => {
-  stopSloganRotation()
-  sloganTimer = setInterval(() => {
-    sloganIndex.value = (sloganIndex.value + 1) % slogans.value.length
-  }, SLOGAN_INTERVAL_MS)
+function moveProtocolFocus(event: KeyboardEvent, index: number) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const direction = event.key === 'ArrowRight' ? 1 : -1
+  const nextIndex = (index + direction + protocolExamples.length) % protocolExamples.length
+  activeProtocolId.value = protocolExamples[nextIndex].id
+  const tabs = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')
+  tabs?.[nextIndex]?.focus()
 }
 
-const stopSloganRotation = () => {
-  if (sloganTimer !== undefined) {
-    clearInterval(sloganTimer)
-    sloganTimer = undefined
+const introPoints = computed(() => [
+  t('home.landing.introPoint1'),
+  t('home.landing.introPoint2'),
+  t('home.landing.introPoint3')
+])
+
+type FeatureIcon = 'grid' | 'shield' | 'chart' | 'bolt'
+
+const featureCards = computed<Array<{ icon: FeatureIcon; title: string; description: string }>>(() => [
+  {
+    icon: 'grid',
+    title: t('home.landing.features.unified.title'),
+    description: t('home.landing.features.unified.description')
+  },
+  {
+    icon: 'shield',
+    title: t('home.landing.features.stable.title'),
+    description: t('home.landing.features.stable.description')
+  },
+  {
+    icon: 'chart',
+    title: t('home.landing.features.billing.title'),
+    description: t('home.landing.features.billing.description')
+  },
+  {
+    icon: 'bolt',
+    title: t('home.landing.features.migration.title'),
+    description: t('home.landing.features.migration.description')
   }
-}
+])
 
-// ==================== 粒子引擎 ====================
-// 漂浮星光 ↔ 聚合成 Logo ↔ 时空穿梭（以文字为中心的径向光轨）
-// 鼠标移动产生排斥涟漪，点击扩散波纹。
-const particleCanvas = ref<HTMLCanvasElement | null>(null)
-const reducedMotion = typeof window !== 'undefined'
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const landingModels = [
+  { platform: 'openai', name: 'GPT' },
+  { platform: 'anthropic', name: 'Claude' },
+  { platform: 'gemini', name: 'Gemini' }
+]
 
-// 聚合 Logo：实心剪影（内部镂空填实），置于标语文字后方作大背景
-const LOGO_CENTER_Y = 0.44
-const LOGO_SIZE_RATIO = 0.75
+// ==================== Landing: scroll reveal ====================
+const rootEl = ref<HTMLElement | null>(null)
+let revealObserver: IntersectionObserver | null = null
 
-function shuffled<T>(arr: T[]): T[] {
-  const a = arr.slice()
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
-}
+function setupScrollReveal() {
+  const targets = rootEl.value?.querySelectorAll<HTMLElement>('.landing-reveal') ?? []
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-interface Particle {
-  x: number
-  y: number
-  vx: number
-  vy: number
-  size: number
-  twinkle: number
-  twinkleSpeed: number
-  accent: boolean
-  targetX: number
-  targetY: number
-}
-
-interface Ripple {
-  x: number
-  y: number
-  r: number
-  strength: number
-}
-
-class ParticleEngine {
-  private canvas: HTMLCanvasElement
-  private ctx: CanvasRenderingContext2D
-  private particles: Particle[] = []
-  private ripples: Ripple[] = []
-  // 实心剪影采样点（归一化到自身 bbox 0..1）与宽高比
-  private logoSolid: { points: { x: number; y: number }[]; aspect: number } | null = null
-  private width = 0
-  private height = 0
-  private dpr = 1
-  private mouse = { x: 0, y: 0, active: false }
-  private raf = 0
-  private lastTime = 0
-  private time = 0
-  // 相位机：free（漂浮）→ assemble（聚合成 Logo）→ hold（保持）→ warp（时空穿梭）→ free
-  private phase: 'free' | 'assemble' | 'hold' | 'warp' = 'free'
-  private phaseElapsed = 0
-  private phasePaused = false
-  // 穿梭速度包络系数（0..1）：控制加速/匀速/减速与拖尾长度
-  private warpK = 0
-  private dark = true
-  private destroyed = false
-  private onPointerMove = (e: PointerEvent) => this.handlePointerMove(e)
-  private onPointerLeave = () => { this.mouse.active = false }
-  private onClick = (e: MouseEvent) => this.handleClick(e)
-  private onResize = () => this.resize()
-
-  constructor(canvas: HTMLCanvasElement, dark: boolean, logoSrc: string) {
-    this.canvas = canvas
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('canvas 2d context unavailable')
-    this.ctx = ctx
-    this.dark = dark
-    this.resize()
-    this.spawn()
-    this.sampleLogo(logoSrc)
-    window.addEventListener('pointermove', this.onPointerMove, { passive: true })
-    window.addEventListener('pointerleave', this.onPointerLeave)
-    this.canvas.addEventListener('click', this.onClick)
-    window.addEventListener('resize', this.onResize)
-    this.lastTime = performance.now()
-    this.raf = requestAnimationFrame(this.tick)
+  if (reducedMotion || typeof IntersectionObserver === 'undefined') {
+    targets.forEach((target) => target.classList.add('is-revealed'))
+    return
   }
 
-  setTheme(dark: boolean) {
-    this.dark = dark
-  }
-
-  setPhasePaused(paused: boolean) {
-    this.phasePaused = paused
-  }
-
-  resampleLogo(logoSrc: string) {
-    this.sampleLogo(logoSrc)
-  }
-
-  destroy() {
-    this.destroyed = true
-    cancelAnimationFrame(this.raf)
-    window.removeEventListener('pointermove', this.onPointerMove)
-    window.removeEventListener('pointerleave', this.onPointerLeave)
-    this.canvas.removeEventListener('click', this.onClick)
-    window.removeEventListener('resize', this.onResize)
-  }
-
-  private resize() {
-    const rect = this.canvas.getBoundingClientRect()
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2)
-    this.width = rect.width
-    this.height = rect.height
-    this.canvas.width = Math.round(rect.width * this.dpr)
-    this.canvas.height = Math.round(rect.height * this.dpr)
-    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
-    if (this.particles.length > 0) this.assignTargets()
-  }
-
-  private spawn() {
-    // 粒子小而密：细沙般的星点铺满实心 Logo
-    const count = Math.round(Math.min(1800, Math.max(700, (this.width * this.height) / 900)))
-    this.particles = Array.from({ length: count }, () => ({
-      x: Math.random() * this.width,
-      y: Math.random() * this.height,
-      vx: (Math.random() - 0.5) * 0.3,
-      vy: (Math.random() - 0.5) * 0.3,
-      size: Math.random() * 1.1 + 0.4,
-      twinkle: Math.random() * Math.PI * 2,
-      twinkleSpeed: Math.random() * 0.02 + 0.006,
-      accent: Math.random() < 0.14,
-      targetX: 0,
-      targetY: 0
-    }))
-    this.assignTargets()
-  }
-
-  // 将 Logo 位图采样为归一化目标点（失败时退化为圆环）
-  private sampleLogo(logoSrc: string) {
-    const fallbackRing = () => {
-      const points: { x: number; y: number }[] = []
-      for (let i = 0; i < 220; i++) {
-        const a = (i / 220) * Math.PI * 2
-        points.push({ x: Math.cos(a) * 0.5 + 0.5, y: Math.sin(a) * 0.5 + 0.5 })
-      }
-      this.logoSolid = { points, aspect: 1 }
-      this.assignTargets()
-    }
-
-    if (!logoSrc) {
-      fallbackRing()
-      return
-    }
-
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => {
-      if (this.destroyed) return
-      const size = 220
-      const off = document.createElement('canvas')
-      off.width = size
-      off.height = size
-      const octx = off.getContext('2d')
-      if (!octx) return fallbackRing()
-      // contain 绘制，保持比例
-      const scale = Math.min(size / img.width, size / img.height)
-      const dw = img.width * scale
-      const dh = img.height * scale
-      octx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh)
-      let data: Uint8ClampedArray
-      try {
-        data = octx.getImageData(0, 0, size, size).data
-      } catch {
-        return fallbackRing()
-      }
-
-      // 自适应采样：有透明通道用 alpha 阈值；全不透明（如白底 JPG 式 PNG）
-      // 则取与四周边框背景色的亮度差，避免退化成实心方块
-      let transparent = 0
-      const borderLumas: number[] = []
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const i = (y * size + x) * 4
-          if (data[i + 3] < 120) {
-            transparent++
-          } else if (x < 4 || y < 4 || x >= size - 4 || y >= size - 4) {
-            borderLumas.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])
-          }
-        }
-      }
-      const hasAlpha = transparent > size * size * 0.02
-      const bgLuma = borderLumas.length
-        ? borderLumas.reduce((s, v) => s + v, 0) / borderLumas.length
-        : 255
-
-      // 外部洪泛：从网格边缘的背景格出发标记连通外部区域；
-      // 到不了的背景格属于 Logo 内部镂空（花纹），按实体处理，
-      // 最终只保留外轮廓描边——实心/花纹填充会糊成一团
-      const step = 2
-      const gridSize = Math.ceil(size / step)
-      const hitGrid = new Array<boolean>(gridSize * gridSize).fill(false)
-      for (let gy = 0; gy < gridSize; gy++) {
-        for (let gx = 0; gx < gridSize; gx++) {
-          const x = gx * step
-          const y = gy * step
-          if (x >= size || y >= size) continue
-          const i = (y * size + x) * 4
-          let hit: boolean
-          if (hasAlpha) {
-            hit = data[i + 3] > 120
-          } else {
-            const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
-            hit = Math.abs(luma - bgLuma) > 40
-          }
-          hitGrid[gy * gridSize + gx] = hit
-        }
-      }
-
-      const outside = new Uint8Array(gridSize * gridSize)
-      const floodStack: number[] = []
-      const pushBackground = (gx: number, gy: number) => {
-        const idx = gy * gridSize + gx
-        if (!hitGrid[idx] && outside[idx] === 0) {
-          outside[idx] = 1
-          floodStack.push(idx)
-        }
-      }
-      for (let i = 0; i < gridSize; i++) {
-        pushBackground(i, 0)
-        pushBackground(i, gridSize - 1)
-        pushBackground(0, i)
-        pushBackground(gridSize - 1, i)
-      }
-      while (floodStack.length > 0) {
-        const idx = floodStack.pop()!
-        const gx = idx % gridSize
-        const gy = (idx - gx) / gridSize
-        if (gx > 0) pushBackground(gx - 1, gy)
-        if (gx < gridSize - 1) pushBackground(gx + 1, gy)
-        if (gy > 0) pushBackground(gx, gy - 1)
-        if (gy < gridSize - 1) pushBackground(gx, gy + 1)
-      }
-
-      // 实心剪影：outside==0 即实体（前景 + 内部镂空全部填实）。
-      // 组合 Logo（图形+下方字标）时按行前景计数找空白带，裁掉字标只保留上部图形
-      const rowFg = new Array<number>(gridSize).fill(0)
-      for (let gy = 0; gy < gridSize; gy++) {
-        for (let gx = 0; gx < gridSize; gx++) {
-          if (hitGrid[gy * gridSize + gx]) rowFg[gy]++
-        }
-      }
-      const lo = Math.floor(gridSize * 0.3)
-      const hi = Math.ceil(gridSize * 0.78)
-      let bestRun = 0
-      let splitRow = -1
-      let runStart = -1
-      for (let y = lo; y <= hi; y++) {
-        const empty = y < gridSize && rowFg[y] <= 1
-        if (empty && runStart < 0) runStart = y
-        if ((!empty || y === hi) && runStart >= 0) {
-          const len = y - runStart
-          if (len > bestRun) {
-            bestRun = len
-            splitRow = Math.floor((runStart + y) / 2)
-          }
-          runStart = -1
-        }
-      }
-      const fgAbove = splitRow > 0 ? rowFg.slice(0, splitRow).reduce((s, v) => s + v, 0) : 0
-      const fgBelow = splitRow >= 0 ? rowFg.slice(splitRow).reduce((s, v) => s + v, 0) : 0
-      const cropY = bestRun >= 3 && fgAbove > gridSize * 2 && fgBelow > gridSize * 2
-        ? splitRow
-        : gridSize
-
-      const solid: { x: number; y: number }[] = []
-      let minX = gridSize
-      let maxX = 0
-      let minY = gridSize
-      let maxY = 0
-      for (let gy = 0; gy < cropY; gy++) {
-        for (let gx = 0; gx < gridSize; gx++) {
-          const idx = gy * gridSize + gx
-          if (outside[idx] === 1) continue
-          solid.push({ x: gx, y: gy })
-          if (gx < minX) minX = gx
-          if (gx > maxX) maxX = gx
-          if (gy < minY) minY = gy
-          if (gy > maxY) maxY = gy
-        }
-      }
-      if (solid.length >= 20 && maxX > minX && maxY > minY) {
-        const bw = maxX - minX + 1
-        const bh = maxY - minY + 1
-        let points = solid.map((p) => ({ x: (p.x - minX) / bw, y: (p.y - minY) / bh }))
-        if (points.length > 1500) {
-          const keep = 1500 / points.length
-          points = points.filter(() => Math.random() < keep)
-        }
-        this.logoSolid = { points, aspect: bw / bh }
-      } else {
-        fallbackRing()
-      }
-      this.assignTargets()
-    }
-    img.onerror = () => fallbackRing()
-    img.src = logoSrc
-  }
-
-  private assignTargets() {
-    const particles = this.particles
-    const shape = this.logoSolid
-    if (particles.length === 0 || !shape || shape.points.length === 0) return
-
-    // 实心 Logo 置于标语文字后方：以短边为基准放大，超宽时按宽收敛
-    let h = Math.min(this.width, this.height) * LOGO_SIZE_RATIO
-    let w = h * shape.aspect
-    if (w > this.width * 0.85) {
-      w = this.width * 0.85
-      h = w / shape.aspect
-    }
-    const cx = this.width / 2
-    const cy = this.height * LOGO_CENTER_Y
-    const pool = shuffled(shape.points)
-    particles.forEach((p, i) => {
-      const pt = pool[i % pool.length]
-      p.targetX = cx + (pt.x - 0.5) * w
-      p.targetY = cy + (pt.y - 0.5) * h
+  revealObserver = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return
+      entry.target.classList.add('is-revealed')
+      revealObserver?.unobserve(entry.target)
     })
-  }
+  }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' })
 
-  private handlePointerMove(e: PointerEvent) {
-    const rect = this.canvas.getBoundingClientRect()
-    this.mouse.x = e.clientX - rect.left
-    this.mouse.y = e.clientY - rect.top
-    this.mouse.active = true
-    // 快速移动时生成小涟漪，产生"牵引"感
-    const speed = Math.hypot(e.movementX ?? 0, e.movementY ?? 0)
-    if (speed > 26 && this.ripples.length < 14) {
-      this.ripples.push({ x: this.mouse.x, y: this.mouse.y, r: 0, strength: Math.min(speed / 60, 1.2) })
-    }
-  }
-
-  private handleClick(e: MouseEvent) {
-    const rect = this.canvas.getBoundingClientRect()
-    this.ripples.push({ x: e.clientX - rect.left, y: e.clientY - rect.top, r: 0, strength: 2.2 })
-  }
-
-  private tick = (now: number) => {
-    if (this.destroyed) return
-    const dt = Math.min(now - this.lastTime, 50)
-    this.lastTime = now
-    this.time += dt
-    this.updatePhase(dt)
-    this.updateParticles(dt)
-    this.draw()
-    this.raf = requestAnimationFrame(this.tick)
-  }
-
-  private updatePhase(dt: number) {
-    if (this.phasePaused || reducedMotion) return
-    this.phaseElapsed += dt
-    if (this.phase === 'free' && this.phaseElapsed > 7000) {
-      this.phase = 'assemble'
-      this.phaseElapsed = 0
-    } else if (this.phase === 'assemble' && this.phaseElapsed > 3000) {
-      this.phase = 'hold'
-      this.phaseElapsed = 0
-    } else if (this.phase === 'hold' && this.phaseElapsed > 5000) {
-      // 穿越时空：以文字为中心，全体粒子低速起跳（后续按包络缓加速）
-      this.phase = 'warp'
-      this.phaseElapsed = 0
-      this.warpK = 0
-      const cx = this.width / 2
-      const cy = this.height * LOGO_CENTER_Y
-      for (const p of this.particles) {
-        const dx = p.x - cx
-        const dy = p.y - cy
-        const d = Math.hypot(dx, dy) || 1
-        const v = 0.4 + Math.random() * 0.5
-        p.vx = (dx / d) * v
-        p.vy = (dy / d) * v
-      }
-    } else if (this.phase === 'warp' && this.phaseElapsed > 10000) {
-      this.phase = 'free'
-      this.phaseElapsed = 0
-      this.warpK = 0
-      // 缓柔收速（粒子本已低速爬行），交给漂浮随机游走自然接管
-      for (const p of this.particles) {
-        p.vx *= 0.3
-        p.vy *= 0.3
-      }
-    }
-  }
-
-  private updateParticles(dt: number) {
-    const f = dt / 16.67
-    const mouseR = 130
-    const warpCx = this.width / 2
-    const warpCy = this.height * LOGO_CENTER_Y
-    // 穿梭速度包络：0-3s 平滑缓起，3-8s 匀速满速，8-10s 平滑缓收至 0
-    // （smoothstep 两端零斜率，避免加速/收尾处出现折角）
-    let warpCap = Infinity
-    if (this.phase === 'warp') {
-      const t = this.phaseElapsed
-      const smoothstep = (u: number) => u * u * (3 - 2 * u)
-      if (t < 3000) {
-        this.warpK = 0.08 + 0.92 * smoothstep(t / 3000)
-      } else if (t < 8000) {
-        this.warpK = 1
-      } else {
-        this.warpK = 1 - smoothstep(Math.min((t - 8000) / 2000, 1))
-      }
-      warpCap = Math.max(6.5 * this.warpK, 0.15)
-    }
-    for (const p of this.particles) {
-      if (this.phase === 'free') {
-        // 漂浮：缓慢随机游走
-        p.vx += (Math.random() - 0.5) * 0.02 * f
-        p.vy += (Math.random() - 0.5) * 0.02 * f
-        p.vx *= 0.985
-        p.vy *= 0.985
-      } else if (this.phase === 'warp') {
-        // 时空穿梭：以文字为中心持续径向加速，速度上限随包络变化
-        const dx = p.x - warpCx
-        const dy = p.y - warpCy
-        const d = Math.hypot(dx, dy) || 1
-        p.vx += (dx / d) * 0.045 * this.warpK * f
-        p.vy += (dy / d) * 0.045 * this.warpK * f
-        const sp = Math.hypot(p.vx, p.vy)
-        if (sp > warpCap) {
-          p.vx *= warpCap / sp
-          p.vy *= warpCap / sp
-        }
-      } else {
-        // 聚合/保持：向 Logo 目标点弹簧牵引
-        const k = this.phase === 'assemble' ? 0.028 : 0.012
-        p.vx += (p.targetX - p.x) * k * f
-        p.vy += (p.targetY - p.y) * k * f
-        p.vx *= 0.88
-        p.vy *= 0.88
-      }
-
-      // 鼠标排斥（涟漪扰动）
-      if (this.mouse.active) {
-        const dx = p.x - this.mouse.x
-        const dy = p.y - this.mouse.y
-        const d = Math.hypot(dx, dy)
-        if (d < mouseR && d > 0.01) {
-          const force = (1 - d / mouseR) * 0.9
-          p.vx += (dx / d) * force * f
-          p.vy += (dy / d) * force * f
-        }
-      }
-
-      // 扩散波纹：波前经过时给径向冲量
-      for (const r of this.ripples) {
-        const dx = p.x - r.x
-        const dy = p.y - r.y
-        const d = Math.hypot(dx, dy)
-        if (Math.abs(d - r.r) < 46 && d > 0.01) {
-          const force = (1 - r.r / 560) * r.strength * 0.5
-          if (force > 0) {
-            p.vx += (dx / d) * force * f
-            p.vy += (dy / d) * force * f
-          }
-        }
-      }
-
-      p.x += p.vx * f
-      p.y += p.vy * f
-      p.twinkle += p.twinkleSpeed * f
-
-      // 越界处理：漂浮相位环绕；穿梭相位在中心重生（持续隧道流）；其余钳制
-      if (this.phase === 'free') {
-        if (p.x < -10) p.x = this.width + 10
-        if (p.x > this.width + 10) p.x = -10
-        if (p.y < -10) p.y = this.height + 10
-        if (p.y > this.height + 10) p.y = -10
-      } else if (this.phase === 'warp') {
-        if (p.x < -30 || p.x > this.width + 30 || p.y < -30 || p.y > this.height + 30) {
-          const a = Math.random() * Math.PI * 2
-          const r = Math.random() * 36 + 6
-          p.x = warpCx + Math.cos(a) * r
-          p.y = warpCy + Math.sin(a) * r
-          const v = (0.9 + Math.random() * 1.4) * Math.max(this.warpK, 0.08)
-          p.vx = Math.cos(a) * v
-          p.vy = Math.sin(a) * v
-        }
-      } else {
-        p.x = Math.max(-10, Math.min(this.width + 10, p.x))
-        p.y = Math.max(-10, Math.min(this.height + 10, p.y))
-      }
-    }
-
-    for (const r of this.ripples) {
-      r.r += 5.4 * (dt / 16.67)
-    }
-    this.ripples = this.ripples.filter((r) => r.r < 560)
-  }
-
-  private draw() {
-    if (this.phase === 'warp') {
-      // 穿梭拖尾：半透明擦除旧帧（destination-out 保持画布透明）；
-      // 满速时擦得稍慢（拖尾长），起止阶段擦得快（接近粒子点）
-      const fade = 0.5 - 0.15 * this.warpK
-      this.ctx.globalCompositeOperation = 'destination-out'
-      this.ctx.fillStyle = `rgba(0, 0, 0, ${fade})`
-      this.ctx.fillRect(0, 0, this.width, this.height)
-      this.ctx.globalCompositeOperation = 'source-over'
-    } else {
-      this.ctx.clearRect(0, 0, this.width, this.height)
-    }
-    for (const p of this.particles) {
-      let alpha = 0.35 + Math.sin(p.twinkle) * 0.3 + 0.2
-      // 穿梭期间整体透明度压到 70%
-      if (this.phase === 'warp') alpha = Math.min(alpha, 0.7)
-      const color = p.accent
-        ? this.dark
-          ? `rgba(251, 191, 36, ${Math.min(alpha, 0.95)})`
-          : `rgba(234, 88, 12, ${Math.min(alpha, 0.85)})`
-        : this.dark
-          ? `rgba(226, 232, 240, ${Math.min(alpha * 0.8, 0.85)})`
-          : `rgba(30, 41, 59, ${Math.min(alpha * 0.55, 0.6)})`
-      if (this.phase === 'warp') {
-        // 拖尾长度随速度包络变化：慢速退化为粒子点，满速为利落短星轨
-        const m = 2.2 * this.warpK
-        const tailX = p.x - p.vx * m
-        const tailY = p.y - p.vy * m
-        if (Math.hypot(p.x - tailX, p.y - tailY) < 1) {
-          this.ctx.fillStyle = color
-          this.ctx.beginPath()
-          this.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
-          this.ctx.fill()
-        } else {
-          this.ctx.strokeStyle = color
-          this.ctx.lineWidth = Math.max(p.size * 0.8, 0.5)
-          this.ctx.beginPath()
-          this.ctx.moveTo(tailX, tailY)
-          this.ctx.lineTo(p.x, p.y)
-          this.ctx.stroke()
-        }
-      } else {
-        this.ctx.fillStyle = color
-        this.ctx.beginPath()
-        this.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
-        this.ctx.fill()
-      }
-    }
-  }
+  targets.forEach((target) => revealObserver?.observe(target))
 }
-
-let engine: ParticleEngine | null = null
 
 // Toggle theme
 function toggleTheme() {
   isDark.value = !isDark.value
   document.documentElement.classList.toggle('dark', isDark.value)
   localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
-  engine?.setTheme(isDark.value)
 }
 
 // Initialize theme
@@ -928,11 +737,7 @@ function initTheme() {
   }
 }
 
-watch(siteLogo, (src) => {
-  engine?.resampleLogo(src)
-})
-
-onMounted(async () => {
+onMounted(() => {
   initTheme()
 
   // Check auth state
@@ -943,99 +748,952 @@ onMounted(async () => {
     appStore.fetchPublicSettings()
   }
 
-  // 标语轮播（减少动效偏好下不自动轮播）
-  if (!reducedMotion) {
-    startSloganRotation()
-  }
-
-  // 粒子引擎（仅默认首页分支存在 canvas）
-  await nextTick()
-  if (particleCanvas.value) {
-    try {
-      engine = new ParticleEngine(particleCanvas.value, isDark.value, siteLogo.value || '/logo.svg')
-    } catch (e) {
-      console.error('Failed to init particle engine:', e)
-    }
-  }
+  // Scroll reveal for the landing sections
+  setupScrollReveal()
 })
 
 onUnmounted(() => {
-  stopSloganRotation()
-  engine?.destroy()
-  engine = null
+  revealObserver?.disconnect()
+  revealObserver = null
 })
 </script>
 
 <style scoped>
-.immersive-dark {
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 38%, #101a30 0%, #0a0f1d 55%, #060a13 100%);
+.landing-home {
+  --landing-bg: #ffffff;
+  --landing-soft: #f6f6f7;
+  --landing-ink: #18181b;
+  --landing-muted: #55555d;
+  --landing-line: #e4e4e7;
+  --landing-line-strong: #d4d4d8;
+  --tex-line: rgba(24, 24, 27, 0.065);
+  --tex-line-soft: rgba(24, 24, 27, 0.04);
+  background: var(--landing-bg);
+  color: var(--landing-ink);
+  font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-.immersive-light {
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 38%, #ffffff 0%, #f1f5fa 55%, #e8edf5 100%);
+:global(.dark .landing-home) {
+  --landing-bg: #0c0c0e;
+  --landing-soft: #141416;
+  --landing-ink: #f4f4f5;
+  --landing-muted: #a1a1aa;
+  --landing-line: #27272a;
+  --landing-line-strong: #3f3f46;
+  --tex-line: rgba(244, 244, 245, 0.06);
+  --tex-line-soft: rgba(244, 244, 245, 0.035);
 }
 
-/* 强调词：琥珀色 + 微光 */
-.immersive-accent {
-  color: #fbbf24;
-  text-shadow: 0 0 24px rgba(251, 191, 36, 0.35);
+.landing-container {
+  width: min(1200px, 100% - 48px);
+  margin-inline: auto;
 }
 
-:global(.light) .immersive-accent,
-.immersive-light .immersive-accent {
-  color: #ea580c;
-  text-shadow: 0 0 24px rgba(234, 88, 12, 0.2);
+.landing-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--landing-bg);
+  border-bottom: 1px solid var(--landing-line);
 }
 
-/* 标语切换动画 */
-.slogan-enter-active,
-.slogan-leave-active {
-  transition: opacity 0.45s ease, transform 0.45s ease, filter 0.45s ease;
+.landing-nav-link {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--landing-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
 }
 
-.slogan-enter-from {
-  opacity: 0;
-  transform: translateY(14px);
-  filter: blur(6px);
+.landing-nav-link:hover {
+  color: var(--landing-ink);
+  text-decoration: underline;
+  text-underline-offset: 6px;
 }
 
-.slogan-leave-to {
-  opacity: 0;
-  transform: translateY(-14px);
-  filter: blur(6px);
+.landing-icon-btn {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--landing-muted);
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-/* 文字柔光晕：粒子 Logo 置于文字后方时保证可读性 */
-.immersive-halo {
-  text-shadow:
-    0 0 18px rgba(6, 10, 19, 0.9),
-    0 0 36px rgba(6, 10, 19, 0.7);
+.landing-icon-btn:hover {
+  background: var(--landing-soft);
+  color: var(--landing-ink);
 }
 
-.immersive-light .immersive-halo {
-  text-shadow:
-    0 0 18px rgba(255, 255, 255, 0.92),
-    0 0 36px rgba(255, 255, 255, 0.75);
-}
-
-/* 两侧竖排装饰文字 */
-.immersive-side {
-  position: absolute;
-  top: 50%;
-  z-index: 10;
-  writing-mode: vertical-rl;
-  font-size: 10px;
-  letter-spacing: 0.5em;
-  font-weight: 600;
-  pointer-events: none;
-  user-select: none;
+.landing-menu-btn {
+  display: none;
 }
 
 @media (max-width: 1023px) {
-  .immersive-side {
+  .landing-menu-btn {
+    display: inline-flex;
+  }
+}
+
+.landing-login {
+  background: var(--landing-ink);
+  color: var(--landing-bg);
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+
+.landing-login:hover {
+  opacity: 0.85;
+}
+
+.landing-mobile-menu {
+  border-top: 1px solid var(--landing-line);
+  background: var(--landing-bg);
+  animation: menu-in 0.18s ease;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.landing-mobile-link {
+  display: block;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--landing-muted);
+  text-decoration: none;
+}
+
+.landing-mobile-link:hover {
+  background: var(--landing-soft);
+  color: var(--landing-ink);
+}
+
+/* ---------- Hero ---------- */
+
+.landing-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 760px;
+  background: radial-gradient(110% 78% at 50% 0%, var(--landing-bg) 0%, var(--landing-soft) 100%);
+}
+
+.landing-hero-content {
+  position: relative;
+  z-index: 1;
+  padding-block: 56px 140px;
+  text-align: center;
+}
+
+.landing-eyebrow {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: 0.12em;
+  color: var(--landing-muted);
+}
+
+.landing-hero-title {
+  margin: 28px 0 24px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.045em;
+}
+
+.landing-hero-kicker {
+  display: block;
+  font-size: clamp(28px, 2.8vw, 40px);
+  font-weight: 650;
+}
+
+.landing-hero-title strong {
+  display: block;
+  margin-top: 8px;
+  font-size: clamp(44px, 4.9vw, 70px);
+  font-weight: 700;
+  line-height: 1.16;
+}
+
+.landing-description {
+  color: var(--landing-muted);
+  font-size: 16px;
+  line-height: 1.9;
+  text-wrap: pretty;
+}
+
+.landing-hero-description {
+  font-size: 18px;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.landing-btn {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 12px 24px;
+  font-size: 14px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+}
+
+.landing-btn:active {
+  transform: translateY(1px);
+}
+
+.landing-btn-primary {
+  background: var(--landing-ink);
+  color: var(--landing-bg);
+}
+
+.landing-btn-primary:hover {
+  opacity: 0.85;
+}
+
+.landing-btn-secondary {
+  background: var(--landing-bg);
+  border-color: var(--landing-line);
+  color: var(--landing-ink);
+}
+
+.landing-btn-secondary:hover {
+  background: var(--landing-soft);
+}
+
+.landing-btn-sm {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.landing-protocol-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 10px;
+  line-height: 1.8;
+  letter-spacing: 0.04em;
+  color: var(--landing-muted);
+}
+
+.landing-protocol-hint span:nth-child(even) {
+  opacity: 0.45;
+}
+
+/* ---------- Texture (pure CSS, no images) ---------- */
+
+.landing-texture {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 42%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 42%, #000 100%);
+}
+
+.landing-texture::before,
+.landing-texture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 可平铺的波纹 tile：只需栅格化一个 220px 高的块 */
+.landing-texture::before {
+  background-image:
+    radial-gradient(ellipse 130% 150px at 50% 220px, transparent 93.5%, var(--tex-line) 94%, transparent 94.5%),
+    radial-gradient(ellipse 115% 190px at 42% 220px, transparent 94.5%, var(--tex-line-soft) 95%, transparent 95.5%),
+    radial-gradient(ellipse 150% 120px at 58% 220px, transparent 92.5%, var(--tex-line-soft) 93%, transparent 93.5%);
+  background-size: 100% 220px;
+  background-repeat: repeat-y;
+}
+
+.landing-texture::after {
+  background-image: repeating-linear-gradient(
+    104deg,
+    var(--tex-line-soft) 0 1px,
+    transparent 1px 9px
+  );
+  opacity: 0.35;
+}
+
+.landing-texture--soft::before {
+  opacity: 0.45;
+}
+
+.landing-texture--soft::after {
+  opacity: 0.25;
+}
+
+/* ---------- Sections ---------- */
+
+.landing-section {
+  padding-block: 96px;
+  scroll-margin-top: 80px;
+}
+
+.landing-section-heading {
+  max-width: 770px;
+  margin: 0 auto 40px;
+  text-align: center;
+}
+
+.landing-heading {
+  margin: 24px 0;
+  font-size: clamp(30px, 3.35vw, 48px);
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.landing-small {
+  color: var(--landing-muted);
+  font-size: 12px;
+  line-height: 1.9;
+}
+
+/* ---------- Introduction ---------- */
+
+.landing-intro-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 720px);
+  gap: 80px;
+  align-items: center;
+  margin-top: 64px;
+}
+
+.landing-checklist {
+  display: grid;
+  gap: 25px;
+  font-size: 15px;
+}
+
+.landing-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  line-height: 1.7;
+}
+
+.landing-checklist svg {
+  flex: 0 0 18px;
+  width: 18px;
+  margin-top: 3px;
+}
+
+.landing-client-support {
+  border-top: 1px solid var(--landing-line);
+  margin-top: 32px;
+  padding-top: 28px;
+}
+
+.landing-client-support h3 {
+  margin-bottom: 16px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.landing-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.landing-badges span,
+.landing-badges a,
+.landing-badge,
+.landing-model-tags span {
+  border: 1px solid var(--landing-line);
+  border-radius: 7px;
+  background: var(--landing-bg);
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--landing-muted);
+  text-decoration: none;
+}
+
+.landing-badges a:hover {
+  border-color: var(--landing-line-strong);
+  color: var(--landing-ink);
+}
+
+.landing-intro-side > .landing-small {
+  margin-top: 24px;
+}
+
+/* ---------- Protocol panel ---------- */
+
+.landing-protocol {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--landing-line);
+  border-radius: 20px;
+  background: var(--landing-bg);
+  box-shadow: 0 16px 48px rgba(24, 24, 27, 0.05);
+}
+
+.landing-protocol-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--landing-line);
+  background: var(--landing-soft);
+  padding: 16px 20px;
+}
+
+.landing-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.landing-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--landing-line-strong);
+}
+
+.landing-tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.landing-tab {
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--landing-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.landing-tab:hover {
+  color: var(--landing-ink);
+}
+
+.landing-tab[aria-selected='true'] {
+  background: var(--landing-bg);
+  color: var(--landing-ink);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+}
+
+.landing-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--landing-line);
+  padding: 20px 24px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.landing-endpoint > span:first-child {
+  font-weight: 700;
+}
+
+.landing-endpoint code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--landing-muted);
+}
+
+.landing-status {
+  margin-left: auto;
+  border: 1px solid var(--landing-line);
+  border-radius: 5px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+
+.landing-code {
+  padding: 20px 24px;
+}
+
+.landing-code-label {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 10px;
+  line-height: 1.6;
+  letter-spacing: 0.12em;
+  color: var(--landing-muted);
+}
+
+.landing-code pre {
+  max-height: 200px;
+  margin-top: 12px;
+  overflow: auto;
+  padding-bottom: 4px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  tab-size: 2;
+}
+
+.landing-response {
+  border-top: 1px solid var(--landing-line);
+  background: var(--landing-soft);
+}
+
+.landing-response pre {
+  max-height: 240px;
+}
+
+.landing-protocol-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--landing-line);
+  padding: 14px 24px;
+  font-size: 10px;
+  color: var(--landing-muted);
+}
+
+.landing-protocol-panel {
+  animation: protocol-in 0.18s ease;
+}
+
+@keyframes protocol-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- Cards ---------- */
+
+.landing-advantages {
+  border-block: 1px solid var(--landing-line);
+  background: var(--landing-soft);
+}
+
+.landing-advantages-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.landing-card {
+  border: 1px solid var(--landing-line);
+  border-radius: 24px;
+  background: linear-gradient(145deg, var(--landing-bg), var(--landing-soft));
+  padding: 32px;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.landing-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--landing-line-strong);
+  box-shadow: 0 18px 40px rgba(24, 24, 27, 0.06);
+}
+
+.landing-feature-card {
+  min-height: 288px;
+}
+
+.landing-feature-card h3 {
+  margin: 28px 0 14px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.landing-feature-card p {
+  color: var(--landing-muted);
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+/* ---------- Models ---------- */
+
+.landing-model-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.landing-model-card {
+  min-height: 354px;
+  display: flex;
+  flex-direction: column;
+}
+
+.landing-model-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.landing-model-avatar {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid var(--landing-line);
+  border-radius: 12px;
+  background: var(--landing-bg);
+}
+
+.landing-model-card h3 {
+  margin: 22px 0 12px;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.landing-model-tags {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.landing-model-tags span {
+  padding: 4px 8px;
+}
+
+.landing-model-status {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-top: 1px solid var(--landing-line);
+  margin-top: auto;
+  padding-top: 20px;
+  font-size: 11px;
+  color: var(--landing-muted);
+}
+
+.landing-model-status > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.landing-model-status i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--landing-muted);
+}
+
+.landing-model-status strong {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.landing-model-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 28px;
+}
+
+.landing-model-note .landing-small {
+  max-width: 700px;
+}
+
+.landing-model-note .landing-btn {
+  flex-shrink: 0;
+}
+
+/* ---------- CTA & footer ---------- */
+
+.landing-cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 480px;
+  border-top: 1px solid var(--landing-line);
+  background: var(--landing-soft);
+  text-align: center;
+}
+
+.landing-cta-content {
+  position: relative;
+  z-index: 1;
+  padding-block: 96px;
+}
+
+.landing-cta .landing-heading {
+  margin-bottom: 12px;
+}
+
+.landing-cta-small {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--landing-muted);
+}
+
+.landing-cta .landing-btn {
+  margin-top: 32px;
+}
+
+.landing-footer {
+  padding-block: 0 24px;
+  background: var(--landing-soft);
+}
+
+.landing-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid var(--landing-line);
+  border-radius: 20px;
+  background: var(--landing-bg);
+  padding: 24px 28px;
+  font-size: 12px;
+  color: var(--landing-muted);
+}
+
+.landing-footer-link {
+  color: var(--landing-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.landing-footer-link:hover {
+  color: var(--landing-ink);
+}
+
+/* ---------- Scroll reveal ---------- */
+
+.landing-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.landing-reveal.is-revealed {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1023px) {
+  .landing-intro-grid {
+    grid-template-columns: 1fr;
+    gap: 40px;
+  }
+
+  .landing-intro-side {
+    max-width: 600px;
+  }
+
+  .landing-advantages-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .landing-model-grid {
+    gap: 16px;
+  }
+
+  .landing-card {
+    padding: 24px;
+  }
+
+  .landing-hero {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .landing-container {
+    width: calc(100% - 40px);
+  }
+
+  .landing-section {
+    padding-block: 64px;
+  }
+
+  .landing-section-heading {
+    margin-bottom: 32px;
+  }
+
+  .landing-heading {
+    margin-block: 20px;
+    font-size: 30px;
+  }
+
+  .landing-description {
+    font-size: 14px;
+  }
+
+  .landing-hero-content {
+    padding-block: 48px 72px;
+  }
+
+  .landing-hero-kicker {
+    font-size: 32px;
+  }
+
+  .landing-hero-title strong {
+    font-size: 40px;
+  }
+
+  .landing-hero-description {
+    font-size: 15px;
+  }
+
+  .landing-actions {
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 28px;
+  }
+
+  .landing-actions .landing-btn {
+    width: 100%;
+  }
+
+  .landing-protocol-hint {
+    gap: 8px;
+    font-size: 9px;
+  }
+
+  .landing-advantages-grid,
+  .landing-model-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .landing-feature-card {
+    min-height: 215px;
+  }
+
+  .landing-feature-card h3 {
+    margin-top: 24px;
+  }
+
+  .landing-model-card {
+    min-height: 340px;
+  }
+
+  .landing-model-note {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .landing-model-note .landing-small {
+    order: 1;
+  }
+
+  .landing-protocol-toolbar {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .landing-dots {
     display: none;
+  }
+
+  .landing-tab {
+    padding-inline: 13px;
+  }
+
+  .landing-endpoint {
+    gap: 8px;
+    padding: 16px;
+    font-size: 9px;
+  }
+
+  .landing-code {
+    padding: 18px 16px;
+  }
+
+  .landing-code pre {
+    font-size: 11px;
+  }
+
+  .landing-protocol-footer {
+    padding-inline: 16px;
+  }
+
+  .landing-cta {
+    min-height: 420px;
+  }
+
+  .landing-cta-content {
+    padding-block: 72px;
+  }
+
+  .landing-cta .landing-btn {
+    width: 100%;
+  }
+
+  .landing-footer-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .landing-btn,
+  .landing-card,
+  .landing-nav-link,
+  .landing-icon-btn,
+  .landing-login,
+  .landing-mobile-link {
+    transition: none;
+  }
+
+  .landing-protocol-panel,
+  .landing-mobile-menu {
+    animation: none;
+  }
+
+  .landing-card:hover {
+    transform: none;
   }
 }
 </style>

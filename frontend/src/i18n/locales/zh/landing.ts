@@ -136,6 +136,69 @@ export default {
       description: '注册即可获得免费试用额度，体验一站式 AI 服务',
       button: '免费注册'
     },
+    landing: {
+      navHome: '首页',
+      navCapabilities: '产品能力',
+      navModels: '模型',
+      navConsole: '控制台',
+      menuOpen: '打开菜单',
+      menuClose: '关闭菜单',
+      badge: 'AI API GATEWAY',
+      heroKicker: '企业级稳定',
+      heroTitle: '满血快速 AI 能力',
+      heroDescriptionLine1: '聚合 GPT、Claude、Gemini 等主流模型接口。',
+      heroDescriptionLine2: '透明计费、兼容常用客户端，业务代码无需改动。',
+      heroSecondaryCta: '配置文档',
+      introEyebrow: '01 / ONE GATEWAY',
+      introTitleLine1: '一个入口，',
+      introTitleLine2: '延续熟悉的工作流。',
+      introDescription: '通过统一网关连接应用与 AI 客户端，无需改动业务代码。',
+      introPoint1: '聚合 GPT、Claude、Gemini 主流接口',
+      introPoint2: '透明计费，以更低成本接入',
+      introPoint3: '兼容常用的 AI 客户端',
+      clientSupport: '常用应用支持',
+      clientMore: '更多',
+      introNote: '按实际用量计费，具体价格与可用模型以模型广场为准。',
+      protocolTabsLabel: 'API 协议示例',
+      exampleNote: '展示示例 · 非实时请求',
+      protocolFooter: '一个入口 · 多种协议',
+      advantagesEyebrow: '02 / BUILT FOR YOUR STACK',
+      advantagesTitle: '更少的接入负担，更清晰的管理。',
+      advantagesDescription: '为开发者、企业团队与 AI 平台运营者，提供清晰、一致的基础设施体验。',
+      features: {
+        unified: {
+          title: '统一接入',
+          description: '一个网关，兼容多种模型协议。减少接口差异，让接入方式保持一致。'
+        },
+        stable: {
+          title: '企业级稳定',
+          description: '面向应用与平台的稳定接入基座，让团队专注于业务本身。'
+        },
+        billing: {
+          title: '透明计费',
+          description: '清晰呈现请求用量与费用，以更低成本使用模型。价格信息可查。'
+        },
+        migration: {
+          title: '低成本迁移',
+          description: '业务代码无需改动，兼容常用客户端与多协议配置。'
+        }
+      },
+      modelsEyebrow: '03 / MODELS, CONNECTED',
+      modelsTitle: '主流 AI 模型，一致的接入体验。',
+      modelsDescription: '通过统一网关连接 GPT、Claude、Gemini，保持一致的使用方式。',
+      modelSeries: '模型系列',
+      modelDesc: '通过统一网关接入，选择适合应用的接口协议。',
+      modelTagChat: '对话',
+      modelTagText: '文本生成',
+      modelDemo: '展示示例 · 待测',
+      modelSpeed: '响应速度',
+      modelsNote: '模型可用性、能力与价格以模型广场为准。此处展示不代表实际服务状态。',
+      modelsCta: '查看模型广场',
+      ctaEyebrow: 'YOUR NEXT REQUEST STARTS HERE',
+      ctaTitle: '让 AI 能力，回归一个入口。',
+      ctaDescription: '在仪表板继续管理，或从文档了解接入方式。',
+      ctaSmall: '熟悉的工具，更清晰的连接。'
+    },
     footer: {
       allRightsReserved: '保留所有权利。'
     }
