@@ -195,7 +195,7 @@ export default {
       modelsNote: 'Availability, capabilities and pricing follow the model plaza. The cards above are illustrative, not live status.',
       modelsCta: 'Explore models',
       ctaEyebrow: 'YOUR NEXT REQUEST STARTS HERE',
-      ctaTitle: 'Bring AI back to one endpoint.',
+      ctaTitle: 'Bring AI back to one endpoint',
       ctaDescription: 'Keep managing in the dashboard, or read the docs to get started.',
       ctaSmall: 'Familiar tools, a clearer connection.'
     },

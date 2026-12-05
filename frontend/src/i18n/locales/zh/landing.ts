@@ -195,7 +195,7 @@ export default {
       modelsNote: '模型可用性、能力与价格以模型广场为准。此处展示不代表实际服务状态。',
       modelsCta: '查看模型广场',
       ctaEyebrow: 'YOUR NEXT REQUEST STARTS HERE',
-      ctaTitle: '让 AI 能力，回归一个入口。',
+      ctaTitle: '让 AI 能力，回归一个入口',
       ctaDescription: '在仪表板继续管理，或从文档了解接入方式。',
       ctaSmall: '熟悉的工具，更清晰的连接。'
     },
