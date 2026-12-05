@@ -226,6 +226,14 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 			return fmt.Errorf("check migration %s: %w", name, rowErr)
 		}
 
+		repaired, err := repairAppliedActivityMigration(ctx, lockConn, name, checksum)
+		if err != nil {
+			return err
+		}
+		if repaired {
+			continue
+		}
+
 		skip, err := prepareActivityMigration(ctx, lockConn, name)
 		if err != nil {
 			return err
