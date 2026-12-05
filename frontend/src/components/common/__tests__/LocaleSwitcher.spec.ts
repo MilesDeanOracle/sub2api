@@ -38,15 +38,13 @@ describe('LocaleSwitcher', () => {
     vi.unstubAllGlobals()
   })
 
-  // 分组名称等内容由后端按请求语言返回，已加载的数据要靠整页刷新换成新语言
-  it('reloads the page after switching to another language', async () => {
+  it('switches the language in place without reloading the page', async () => {
     const wrapper = mountSwitcher()
 
     await choose(wrapper, 'English')
 
     expect(setLocale).toHaveBeenCalledWith('en')
-    expect(reload).toHaveBeenCalledTimes(1)
-    expect(setLocale.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0])
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('does nothing when the current language is chosen again', async () => {
