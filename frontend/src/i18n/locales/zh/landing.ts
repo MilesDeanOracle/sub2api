@@ -151,7 +151,7 @@ export default {
       heroSecondaryCta: '配置文档',
       introEyebrow: '01 / ONE GATEWAY',
       introTitleLine1: '一个入口，',
-      introTitleLine2: '延续熟悉的工作流。',
+      introTitleLine2: '延续熟悉的工作流',
       introDescription: '通过统一网关连接应用与 AI 客户端，无需改动业务代码。',
       introPoint1: '聚合 GPT、Claude、Gemini 主流接口',
       introPoint2: '透明计费，以更低成本接入',
@@ -184,7 +184,7 @@ export default {
         }
       },
       modelsEyebrow: '03 / MODELS, CONNECTED',
-      modelsTitle: '主流 AI 模型，一致的接入体验。',
+      modelsTitle: '主流 AI 模型，一致的接入体验',
       modelsDescription: '通过统一网关连接 GPT、Claude、Gemini，保持一致的使用方式。',
       modelSeries: '模型系列',
       modelDesc: '通过统一网关接入，选择适合应用的接口协议。',

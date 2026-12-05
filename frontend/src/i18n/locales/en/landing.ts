@@ -151,7 +151,7 @@ export default {
       heroSecondaryCta: 'Setup guide',
       introEyebrow: '01 / ONE GATEWAY',
       introTitleLine1: 'One endpoint,',
-      introTitleLine2: 'one familiar workflow.',
+      introTitleLine2: 'one familiar workflow',
       introDescription: 'Connect apps and AI clients through a single gateway, without touching your business code.',
       introPoint1: 'GPT, Claude and Gemini behind one endpoint',
       introPoint2: 'Transparent billing at a lower cost',
@@ -184,7 +184,7 @@ export default {
         }
       },
       modelsEyebrow: '03 / MODELS, CONNECTED',
-      modelsTitle: 'Leading AI models, one consistent experience.',
+      modelsTitle: 'Leading AI models, one consistent experience',
       modelsDescription: 'Connect GPT, Claude and Gemini through one gateway and keep the same workflow.',
       modelSeries: 'Model family',
       modelDesc: 'Reach it through the gateway and pick the protocol that fits your app.',
