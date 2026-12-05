@@ -101,7 +101,7 @@
   <!-- Landing Home: 黑白极简产品首页 -->
   <div v-else id="top" ref="rootEl" data-testid="landing-home" class="landing-home min-h-screen">
     <header class="landing-header">
-      <div class="landing-container flex h-20 items-center justify-between gap-4">
+      <div class="landing-container relative flex h-20 items-center justify-between gap-4">
         <router-link to="/home" class="flex min-w-0 items-center gap-2.5">
           <img
             :src="siteLogo || '/logo.svg'"
@@ -113,7 +113,10 @@
           <span class="truncate text-[15px] font-semibold tracking-wide">{{ siteName }}</span>
         </router-link>
 
-        <nav class="hidden items-center gap-7 lg:flex" :aria-label="t('home.landing.navHome')">
+        <nav
+          class="absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-7 lg:flex"
+          :aria-label="t('home.landing.navHome')"
+        >
           <a href="#top" class="landing-nav-link">{{ t('home.landing.navHome') }}</a>
           <a href="#gateway" class="landing-nav-link">{{ t('home.landing.navCapabilities') }}</a>
           <a href="#models" class="landing-nav-link">{{ t('home.landing.navModels') }}</a>
