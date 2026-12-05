@@ -131,6 +131,14 @@ export default defineConfig(({ mode }) => {
               return undefined
             }
 
+            // 只被懒加载页面引用的库：不并入首屏 vendor，交给 Rollup 跟随
+            // 引用它们的路由 chunk 自然分块。首屏静态依赖图只包含
+            // vue / vue-router / pinia / vue-i18n / axios / marked / dompurify，
+            // 这里的库都不会在首页执行。新增同类库时在此补充。
+            if (/[\\/]node_modules[\\/](chart\.js|vue-chartjs|@kurkle|qrcode|dijkstrajs|file-saver|@airwallex|vue-draggable-plus|sortablejs|@tanstack|driver\.js|@vueuse|class-variance-authority|clsx|tailwind-merge|dayjs|lodash-es|async-validator|@ctrl|normalize-wheel-es|memoize-one|escape-html|@floating-ui|@popperjs)[\\/]/.test(id)) {
+              return undefined
+            }
+
             // 其余第三方库全部并入单一 vendor 块。
             // 按包名细分会造成跨 chunk 循环引用（如 vue 生态 ↔ 工具库），
             // 运行时报 "Cannot access 'xx' before initialization" 白屏；
