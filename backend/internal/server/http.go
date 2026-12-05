@@ -110,6 +110,26 @@ func configureTrustedProxies(r *gin.Engine, cfg config.ServerConfig) {
 	}
 }
 
+const backupUploadPath = "/api/v1/admin/backups/upload"
+
+// limitRequestBodyExcept applies the global ingress body limit everywhere except
+// the admin backup upload route, which validates and enforces its own 5 GiB cap.
+// The upload handler streams to disk and requires step-up authorization, so the
+// smaller global limit must not reject a legitimate full-database archive.
+func limitRequestBodyExcept(handler http.Handler, maxBytes int64, exemptPath string) http.Handler {
+	if maxBytes <= 0 {
+		return handler
+	}
+	limited := http.MaxBytesHandler(handler, maxBytes)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == exemptPath {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+}
+
 // ProvideHTTPServer 提供 HTTP 服务器
 func ProvideHTTPServer(cfg *config.Config, router *gin.Engine) *http.Server {
 	httpHandler := http.Handler(router)
@@ -130,7 +150,7 @@ func ProvideHTTPServer(cfg *config.Config, router *gin.Engine) *http.Server {
 		globalMaxSize = cfg.Gateway.MaxBodySize
 	}
 	if globalMaxSize > 0 {
-		httpHandler = http.MaxBytesHandler(httpHandler, globalMaxSize)
+		httpHandler = limitRequestBodyExcept(httpHandler, globalMaxSize, backupUploadPath)
 		log.Printf("Global max request body size: %d bytes (%.2f MB)", globalMaxSize, float64(globalMaxSize)/(1<<20))
 	}
 

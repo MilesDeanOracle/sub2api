@@ -39,6 +39,32 @@ func TestProvideHTTPServerAppliesIngressLimits(t *testing.T) {
 	require.Equal(t, 5*time.Second, srv.IdleTimeout)
 }
 
+func TestLimitRequestBodyExceptAllowsBackupUpload(t *testing.T) {
+	var received int
+	var readErr error
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		received = int(n)
+		readErr = err
+		if err != nil {
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	limited := limitRequestBodyExcept(handler, 4, backupUploadPath)
+
+	rec := httptest.NewRecorder()
+	limited.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, backupUploadPath, strings.NewReader("12345678")))
+	require.NoError(t, readErr)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Equal(t, 8, received)
+
+	rec = httptest.NewRecorder()
+	limited.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader("12345678")))
+	require.Error(t, readErr)
+	require.Less(t, received, 8)
+}
+
 func TestProvideHTTPServerEnablesBoundedH2C(t *testing.T) {
 	cfg := ingressTestConfig()
 	cfg.Server.H2C = config.H2CConfig{
