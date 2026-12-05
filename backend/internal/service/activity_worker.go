@@ -13,6 +13,13 @@ import (
 
 // activityWorker polls usage and payment changes. Refund recovery serializes
 // against billing on the user row; ordinary reward processing uses activity tables.
+
+const (
+	activitySyncTimeout   = 60 * time.Second
+	activityIngestTimeout = 20 * time.Second
+	activityRewardTimeout = 20 * time.Second
+)
+
 type activityWorker struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -35,18 +42,9 @@ func (s *ActivityService) Start() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				run, cancelRun := context.WithTimeout(ctx, 5*time.Second)
-				if tick%15 == 0 {
-					if err := s.SyncRefundReviews(run); err != nil {
-						slog.Error("activity refund review sync failed", "error", err)
-					}
-					if err := s.SyncLotteryOrders(run); err != nil {
-						slog.Error("activity lottery order sync failed", "error", err)
-					}
-				}
-				tick++
+				ingestCtx, cancelIngest := context.WithTimeout(ctx, activityIngestTimeout)
 				for i := 0; i < 10; i++ {
-					n, err := s.IngestUsageEvents(run)
+					n, err := s.IngestUsageEvents(ingestCtx)
 					if err != nil {
 						slog.Error("activity usage ingest failed", "error", err)
 						break
@@ -55,8 +53,11 @@ func (s *ActivityService) Start() {
 						break
 					}
 				}
+				cancelIngest()
+
+				rewardCtx, cancelReward := context.WithTimeout(ctx, activityRewardTimeout)
 				for i := 0; i < 100; i++ {
-					processed, err := s.ProcessConsumptionEvent(run)
+					processed, err := s.ProcessConsumptionEvent(rewardCtx)
 					if err != nil {
 						slog.Error("activity reward worker failed", "error", err)
 						break
@@ -65,7 +66,24 @@ func (s *ActivityService) Start() {
 						break
 					}
 				}
-				cancelRun()
+				cancelReward()
+
+				// Run the heavier order scans last so a slow refund/order scan
+				// cannot consume the ingest/reward budget for this tick.
+				if tick%15 == 0 {
+					refundCtx, cancelRefund := context.WithTimeout(ctx, activitySyncTimeout)
+					if err := s.SyncRefundReviews(refundCtx); err != nil {
+						slog.Error("activity refund review sync failed", "error", err)
+					}
+					cancelRefund()
+
+					lotteryCtx, cancelLottery := context.WithTimeout(ctx, activitySyncTimeout)
+					if err := s.SyncLotteryOrders(lotteryCtx); err != nil {
+						slog.Error("activity lottery order sync failed", "error", err)
+					}
+					cancelLottery()
+				}
+				tick++
 			}
 		}
 	}()
