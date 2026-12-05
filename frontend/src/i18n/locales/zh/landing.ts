@@ -163,7 +163,7 @@ export default {
       exampleNote: '展示示例 · 非实时请求',
       protocolFooter: '一个入口 · 多种协议',
       advantagesEyebrow: '02 / BUILT FOR YOUR STACK',
-      advantagesTitle: '更少的接入负担，更清晰的管理。',
+      advantagesTitle: '更少的接入负担，更清晰的管理',
       advantagesDescription: '为开发者、企业团队与 AI 平台运营者，提供清晰、一致的基础设施体验。',
       features: {
         unified: {

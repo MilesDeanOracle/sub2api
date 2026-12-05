@@ -163,7 +163,7 @@ export default {
       exampleNote: 'Example payloads · not live requests',
       protocolFooter: 'One endpoint · many protocols',
       advantagesEyebrow: '02 / BUILT FOR YOUR STACK',
-      advantagesTitle: 'Less integration work, clearer management.',
+      advantagesTitle: 'Less integration work, clearer management',
       advantagesDescription: 'Clear, consistent infrastructure for developers, enterprise teams and AI platform operators.',
       features: {
         unified: {

@@ -361,6 +361,7 @@
 
       <!-- Advantages -->
       <section class="landing-section landing-advantages landing-reveal">
+        <div class="landing-texture landing-texture--section" aria-hidden="true"></div>
         <div class="landing-container">
           <header class="landing-section-heading">
             <p class="landing-eyebrow">{{ t('home.landing.advantagesEyebrow') }}</p>
@@ -1303,8 +1304,22 @@ onUnmounted(() => {
 /* ---------- Cards ---------- */
 
 .landing-advantages {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   border-block: 1px solid var(--landing-line);
   background: var(--landing-soft);
+}
+
+.landing-advantages > .landing-container {
+  position: relative;
+  z-index: 1;
+}
+
+.landing-texture--section {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  opacity: 0.6;
 }
 
 .landing-advantages-grid {
