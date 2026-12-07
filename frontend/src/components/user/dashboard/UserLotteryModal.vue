@@ -1,25 +1,6 @@
 <template>
-  <button
-    v-if="quickEntry && (status?.visible === true || pendingDraw)"
-    type="button"
-    data-testid="lottery-entry"
-    class="group relative inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-base font-medium text-amber-700 transition-colors hover:bg-amber-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:text-amber-300 dark:hover:bg-amber-900/20 2xl:pointer-events-auto"
-    aria-haspopup="dialog"
-    @click="openModal"
-  >
-    <Icon name="gift" size="lg" />
-    <span>{{ t('dashboard.activity.lottery.entry') }}</span>
-    <span
-      v-if="status?.admin_debug || (status?.remaining_draws ?? 0) > 0"
-      data-testid="lottery-remaining-badge"
-      class="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white shadow-sm ring-2 ring-white dark:ring-dark-900"
-    >
-      {{ status?.admin_debug ? '∞' : (status?.remaining_draws ?? 0) > 99 ? '99+' : status?.remaining_draws }}
-    </span>
-  </button>
-
   <BaseDialog
-    :show="showModal && (status?.visible === true || !!pendingDraw)"
+    :show="showModal && entryVisible"
     :title="t('dashboard.activity.lottery.modalTitle')"
     width="normal"
     :close-on-click-outside="drawingCount === 0"
@@ -289,7 +270,8 @@ import { useAuthStore } from '@/stores/auth'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { walletTransferBlockKey } from '@/utils/activityWallet'
 
-const props = withDefaults(defineProps<{ quickEntry?: boolean }>(), { quickEntry: false })
+const props = withDefaults(defineProps<{ headless?: boolean }>(), { headless: false })
+const emit = defineEmits<{ stateChange: [state: { visible: boolean; remainingDraws: number; adminDebug: boolean }] }>()
 const { t, locale } = useI18n()
 const route = useRoute()
 const auth = useAuthStore()
@@ -318,6 +300,13 @@ const notice = ref('')
 const lastBatch = ref<LotteryDrawItem[]>([])
 const pendingDraw = ref<{ key: string; count: 1 | 10 } | null>(null)
 const pendingStorageKey = computed(() => `activity-lottery-pending:${auth.user?.id ?? 'session'}`)
+const entryVisible = computed(() => status.value?.visible === true || !!pendingDraw.value)
+const entryState = computed(() => ({
+  visible: entryVisible.value,
+  remainingDraws: status.value?.remaining_draws ?? 0,
+  adminDebug: status.value?.admin_debug === true,
+}))
+watch(entryState, (state) => emit('stateChange', state), { immediate: true })
 function rememberPending(value: typeof pendingDraw.value) {
   if (value) sessionStorage.setItem(pendingStorageKey.value, JSON.stringify(value))
   else sessionStorage.removeItem(pendingStorageKey.value)
@@ -716,7 +705,7 @@ watch(
   }
 )
 
-function onLotteryRequested() { if (props.quickEntry) void openModal() }
+function onLotteryRequested() { if (props.headless) void openModal() }
 
 onMounted(() => {
   window.addEventListener('activity-lottery-requested', onLotteryRequested)

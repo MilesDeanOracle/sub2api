@@ -1,16 +1,5 @@
 <template>
-  <button
-    v-if="quickEntry && status?.checkin_visible === true && status?.checkin_enabled === true"
-    type="button"
-    data-testid="checkin-entry"
-    class="group inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-base font-medium text-emerald-700 transition-colors hover:bg-emerald-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 dark:text-emerald-300 dark:hover:bg-emerald-900/20 2xl:pointer-events-auto"
-    aria-haspopup="dialog"
-    @click="openCheckin"
-  >
-    <Icon name="calendar" size="lg" />
-    <span>{{ t('dashboard.activity.checkinEntry') }}</span>
-  </button>
-  <section v-if="!quickEntry && (status || error)" class="border border-gray-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-800 sm:p-6" aria-labelledby="activity-title">
+  <section v-if="!headless && (status || error)" class="border border-gray-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-800 sm:p-6" aria-labelledby="activity-title">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 id="activity-title" class="text-base font-semibold text-gray-900 dark:text-white">{{ t('dashboard.activity.title') }}</h2>
@@ -37,7 +26,7 @@
     <p v-if="error" class="mt-3 text-sm text-red-600" role="alert">{{ error }}</p>
   </section>
 
-  <BaseDialog :show="showCheckin && status?.checkin_visible === true && status?.checkin_enabled === true" :title="t('dashboard.activity.checkin')" width="wide" @close="showCheckin = false">
+  <BaseDialog :show="showCheckin && entryVisible" :title="t('dashboard.activity.checkin')" width="wide" @close="showCheckin = false">
     <div class="activity-checkin">
       <p class="checkin-subtitle">{{ t('dashboard.activity.subtitle') }}</p>
       <p v-if="!status" class="checkin-message" role="status">{{ error || t('common.loading') }}</p>
@@ -124,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -137,10 +126,13 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import { walletTransferBlockKey } from '@/utils/activityWallet'
 
 const { t, locale } = useI18n()
-const props = withDefaults(defineProps<{ quickEntry?: boolean }>(), { quickEntry: false })
+const props = withDefaults(defineProps<{ headless?: boolean }>(), { headless: false })
+const emit = defineEmits<{ visibleChange: [visible: boolean] }>()
 const router = useRouter()
 const auth = useAuthStore()
 const status = ref<ActivityStatus | null>(null)
+const entryVisible = computed(() => status.value?.checkin_visible === true && status.value?.checkin_enabled === true)
+watch(entryVisible, (visible) => emit('visibleChange', visible), { immediate: true })
 const error = ref('')
 const notice = ref('')
 const checking = ref(false)
@@ -246,9 +238,9 @@ async function doWithdraw() {
   }
 }
 function onWalletUpdated() { if (!document.hidden) { void refresh(); if (ledgerOpen.value) void loadLedger() } }
-function onCheckinRequested() { if (props.quickEntry) void openCheckin() }
+function onCheckinRequested() { if (props.headless) void openCheckin() }
 let dayTimer: ReturnType<typeof setInterval> | undefined
-onMounted(() => { window.addEventListener('activity-checkin-requested', onCheckinRequested); dayTimer=setInterval(()=>{const previous=today.value;now.value=Date.now();const local=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now.value));if(local!==previous)void refresh()},30000); void refresh(); window.addEventListener('focus', onWalletUpdated); document.addEventListener('visibilitychange', onWalletUpdated); window.addEventListener('activity-wallet-updated', onWalletUpdated); if (!props.quickEntry) void loadSample() })
+onMounted(() => { window.addEventListener('activity-checkin-requested', onCheckinRequested); dayTimer=setInterval(()=>{const previous=today.value;now.value=Date.now();const local=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now.value));if(local!==previous)void refresh()},30000); void refresh(); window.addEventListener('focus', onWalletUpdated); document.addEventListener('visibilitychange', onWalletUpdated); window.addEventListener('activity-wallet-updated', onWalletUpdated); if (!props.headless) void loadSample() })
 onUnmounted(() => { window.removeEventListener('activity-checkin-requested', onCheckinRequested); clearInterval(dayTimer); window.removeEventListener('focus', onWalletUpdated); document.removeEventListener('visibilitychange', onWalletUpdated); window.removeEventListener('activity-wallet-updated', onWalletUpdated) })
 </script>
 

@@ -90,3 +90,18 @@ describe('AppSidebar MCP entry', () => {
     expect(componentSource).not.toMatch(/path: '\/settings\/mcp'[^\n]*PluginIcon/)
   })
 })
+
+describe('AppSidebar activity shortcuts', () => {
+  it('renders the check-in and prize-draw entries from headless activity dialogs', () => {
+    expect(componentSource).toContain('<UserDashboardActivity headless')
+    expect(componentSource).toContain('<UserLotteryModal headless')
+    expect(componentSource).toContain('data-testid="checkin-entry"')
+    expect(componentSource).toContain('data-testid="lottery-entry"')
+    expect(componentSource).toContain('data-testid="lottery-remaining-badge"')
+  })
+
+  it('gates the Pelican entry with the shared visibility helper', () => {
+    expect(componentSource).toContain('isPelicanVisible(appStore.cachedPublicSettings, authStore.isAdmin)')
+    expect(componentSource).toContain('data-testid="pelican-entry"')
+  })
+})

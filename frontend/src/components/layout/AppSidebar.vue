@@ -155,7 +155,59 @@
           </router-link>
         </div>
       </template>
+
+      <!-- Activity shortcuts + Pelican test -->
+      <div v-if="activityEntriesVisible" class="sidebar-section">
+        <button
+          v-if="checkinEntryVisible"
+          type="button"
+          data-testid="checkin-entry"
+          class="sidebar-link mb-1 w-full"
+          :class="{ 'sidebar-link-collapsed': sidebarCollapsed }"
+          :title="sidebarCollapsed ? t('dashboard.rewards.checkin') : undefined"
+          aria-haspopup="dialog"
+          @click="requestCheckin"
+        >
+          <Icon name="calendar" size="md" class="flex-shrink-0" />
+          <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ t('dashboard.rewards.checkin') }}</span>
+        </button>
+        <button
+          v-if="lotteryEntryState.visible"
+          type="button"
+          data-testid="lottery-entry"
+          class="sidebar-link mb-1 w-full"
+          :class="{ 'sidebar-link-collapsed': sidebarCollapsed }"
+          :title="sidebarCollapsed ? t('dashboard.rewards.lottery') : undefined"
+          aria-haspopup="dialog"
+          @click="requestLotteryDraw"
+        >
+          <Icon name="gift" size="md" class="flex-shrink-0" />
+          <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ t('dashboard.rewards.lottery') }}</span>
+          <span
+            v-if="!sidebarCollapsed && (lotteryEntryState.adminDebug || lotteryEntryState.remainingDraws > 0)"
+            data-testid="lottery-remaining-badge"
+            class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white"
+          >
+            {{ lotteryEntryState.adminDebug ? '∞' : lotteryEntryState.remainingDraws > 99 ? '99+' : lotteryEntryState.remainingDraws }}
+          </span>
+        </button>
+        <router-link
+          v-if="pelicanVisible"
+          to="/pelican"
+          data-testid="pelican-entry"
+          class="sidebar-link mb-1"
+          :class="{ 'sidebar-link-active': isActive('/pelican'), 'sidebar-link-collapsed': sidebarCollapsed }"
+          :title="sidebarCollapsed ? t('pelican.title') : undefined"
+          @click="handleMenuItemClick('/pelican')"
+        >
+          <PelicanLogo :size="20" class="flex-shrink-0" />
+          <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ t('pelican.title') }}</span>
+        </router-link>
+      </div>
     </nav>
+
+    <UserDashboardActivity headless @visible-change="checkinEntryVisible = $event" />
+    <UserLotteryModal headless @state-change="lotteryEntryState = $event" />
 
     <!-- Bottom Section -->
     <div class="mt-auto border-t border-gray-100 p-3 dark:border-dark-800">
@@ -204,9 +256,12 @@ import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
+import UserDashboardActivity from '@/components/user/dashboard/UserDashboardActivity.vue'
+import UserLotteryModal from '@/components/user/dashboard/UserLotteryModal.vue'
+import PelicanLogo from '@/components/pelican/PelicanLogo.vue'
 import { sanitizeSvg } from '@/utils/sanitize'
 import { sanitizeUrl } from '@/utils/url'
-import { FeatureFlags, makeSidebarFlag } from '@/utils/featureFlags'
+import { FeatureFlags, makeSidebarFlag, isPelicanVisible } from '@/utils/featureFlags'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
 
@@ -261,6 +316,15 @@ const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 const sidebarNavRef = ref<HTMLElement | null>(null)
 const isDark = ref(document.documentElement.classList.contains('dark'))
+
+// Activity shortcuts (check-in / prize draw) are rendered from the same
+// headless dialogs as the dashboard, so availability follows the activity API.
+const checkinEntryVisible = ref(false)
+const lotteryEntryState = ref({ visible: false, remainingDraws: 0, adminDebug: false })
+const pelicanVisible = computed(() => isPelicanVisible(appStore.cachedPublicSettings, authStore.isAdmin))
+const activityEntriesVisible = computed(() =>
+  checkinEntryVisible.value || lotteryEntryState.value.visible || pelicanVisible.value
+)
 
 const homePath = computed(() => (isAdmin.value ? '/admin/dashboard' : '/dashboard'))
 
@@ -884,12 +948,26 @@ function closeMobile() {
   appStore.setMobileOpen(false)
 }
 
-function handleMenuItemClick(itemPath: string) {
+function closeMobileIfOpen() {
   if (mobileOpen.value) {
     setTimeout(() => {
       appStore.setMobileOpen(false)
     }, 150)
   }
+}
+
+function requestCheckin() {
+  window.dispatchEvent(new CustomEvent('activity-checkin-requested'))
+  closeMobileIfOpen()
+}
+
+function requestLotteryDraw() {
+  window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
+  closeMobileIfOpen()
+}
+
+function handleMenuItemClick(itemPath: string) {
+  closeMobileIfOpen()
 
   // Map paths to tour selectors
   const pathToSelector: Record<string, string> = {

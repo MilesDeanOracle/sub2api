@@ -107,7 +107,7 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
 
   it('opens the existing nine-grid from the shared reward action without drawing', async () => {
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
@@ -117,14 +117,27 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     expect(mocks.draw).not.toHaveBeenCalled()
   })
 
-  it('reuses the unresolved batch key after a lost response', async () => {
-    mocks.draw.mockRejectedValue(new Error('Network Error'))
+  it('reports the remaining draws to the sidebar entry and opens on request', async () => {
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    expect(wrapper.find('[data-testid="lottery-entry"]').exists()).toBe(false)
+    expect(wrapper.emitted('stateChange')?.at(-1)).toEqual([{ visible: true, remainingDraws: 3, adminDebug: false }])
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="lottery-prize-card"]')).toHaveLength(8)
+  })
+
+  it('reuses the unresolved batch key after a lost response', async () => {
+    mocks.draw.mockRejectedValue(new Error('Network Error'))
+    const wrapper = mount(UserLotteryModal, {
+      props: { headless: true },
+      global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
+    })
+    await flushPromises()
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     await wrapper.get('[data-testid="lottery-draw-1"]').trigger('click')
     await flushPromises()
@@ -137,10 +150,10 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
 
   it('restores an unresolved request after remount even when status loading fails', async () => {
     mocks.draw.mockRejectedValue(new Error('Network Error'))
-    const options = { props: { quickEntry: true }, global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } } }
+    const options = { props: { headless: true }, global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } } }
     const first = mount(UserLotteryModal, options)
     await flushPromises()
-    await first.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     await first.get('[data-testid="lottery-draw-1"]').trigger('click')
     await flushPromises()
@@ -149,7 +162,7 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     mocks.status.mockRejectedValue(new Error('offline'))
     const second = mount(UserLotteryModal, options)
     await flushPromises()
-    await second.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     await second.get('[data-testid="lottery-draw-retry"]').trigger('click')
     await flushPromises()
@@ -159,11 +172,11 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
   it('clears a known rejected request and keeps unresolved requests isolated per user', async () => {
     mocks.draw.mockRejectedValue({ response: { status: 400, data: { message: 'Insufficient draws' } } })
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     await wrapper.get('[data-testid="lottery-draw-1"]').trigger('click')
     await flushPromises()
@@ -174,7 +187,7 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     expect(sessionStorage.getItem('activity-lottery-pending:1')).toBeTruthy()
     authUser.value = { id: 2 }
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     expect(wrapper.find('[data-testid="lottery-draw-retry"]').exists()).toBe(false)
     expect(sessionStorage.getItem('activity-lottery-pending:1')).toBeTruthy()
@@ -182,9 +195,9 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
 
   it('retains the previous key when authentication expires during result recovery', async () => {
     mocks.draw.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce({response:{status:401}})
-    const wrapper=mount(UserLotteryModal,{props:{quickEntry:true},global:{stubs:{BaseDialog:{props:['show'],template:'<div v-if="show"><slot /></div>'}}}})
+    const wrapper=mount(UserLotteryModal,{props:{headless:true},global:{stubs:{BaseDialog:{props:['show'],template:'<div v-if="show"><slot /></div>'}}}})
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click');await flushPromises()
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'));await flushPromises()
     await wrapper.get('[data-testid="lottery-draw-1"]').trigger('click');await flushPromises()
     const key=mocks.draw.mock.calls[0][1]
     await wrapper.get('[data-testid="lottery-draw-retry"]').trigger('click');await flushPromises()
@@ -260,7 +273,7 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     })
 
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: {
         stubs: {
           BaseDialog: {
@@ -272,8 +285,8 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="lottery-remaining-badge"]').text()).toBe('3')
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    expect(wrapper.emitted('stateChange')?.at(-1)).toEqual([{ visible: true, remainingDraws: 3, adminDebug: false }])
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
 
     const cards = wrapper.findAll('[data-testid="lottery-prize-card"]')
@@ -304,11 +317,11 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     const status = await mocks.status()
     mocks.status.mockResolvedValue({ ...status, remaining_draws: 0 })
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     expect(wrapper.get('[data-testid="lottery-go-recharge"]').attributes('href')).toBe('/purchase')
     expect(wrapper.get('[data-testid="lottery-draw-1"]').attributes('disabled')).toBeDefined()
@@ -334,13 +347,13 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
       status,
     })
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="lottery-remaining-badge"]').text()).toBe('∞')
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    expect(wrapper.emitted('stateChange')?.at(-1)).toEqual([{ visible: true, remainingDraws: 0, adminDebug: true }])
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     expect(wrapper.get('[data-testid="lottery-admin-debug"]').text()).toContain('adminDebugNotice')
     expect(wrapper.get('[data-testid="lottery-draw-1"]').attributes('disabled')).toBeUndefined()
@@ -370,11 +383,11 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
         status: { ...status, remaining_draws: 4 },
       })
       const wrapper = mount(UserLotteryModal, {
-        props: { quickEntry: true },
+        props: { headless: true },
         global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
       })
       await flushPromises()
-      await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+      window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
       await flushPromises()
       await wrapper.get('[data-testid="lottery-draw-1"]').trigger('click')
       await flushPromises()
@@ -399,11 +412,11 @@ describe('UserLotteryModal & AdminLotteryConfig', () => {
     let finishDraw!: (result: unknown) => void
     mocks.draw.mockImplementation(() => new Promise((resolve) => { finishDraw = resolve }))
     const wrapper = mount(UserLotteryModal, {
-      props: { quickEntry: true },
+      props: { headless: true },
       global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } },
     })
     await flushPromises()
-    await wrapper.get('[data-testid="lottery-entry"]').trigger('click')
+    window.dispatchEvent(new CustomEvent('activity-lottery-requested'))
     await flushPromises()
     await wrapper.get('[data-testid="lottery-draw-10"]').trigger('click')
     expect(wrapper.get('[data-testid="lottery-nine-grid"]').attributes('aria-busy')).toBe('true')
