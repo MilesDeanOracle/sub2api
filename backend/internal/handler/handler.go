@@ -44,6 +44,7 @@ type AdminHandlers struct {
 	Affiliate              *admin.AffiliateHandler
 	Compliance             *admin.ComplianceHandler
 	AuditLog               *admin.AuditLogHandler
+	AccountMaintenance     *admin.AccountMaintenanceHandler
 }
 
 // Handlers contains all HTTP handlers

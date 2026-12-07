@@ -18,7 +18,8 @@ const togglingRuntime = ref(false)
 const nav = [
   { path: '/operations/pelican', key: 'wall', icon: 'grid', hint: 'retention' },
   { path: '/operations/config', key: 'config', icon: 'cog', hint: 'pool' },
-  { path: '/operations/group-cache', key: 'groupCache', icon: 'database', hint: 'groupCacheHint' }
+  { path: '/operations/group-cache', key: 'groupCache', icon: 'database', hint: 'groupCacheHint' },
+  { path: '/operations/account-maintenance', key: 'accountMaintenance', icon: 'server', hint: 'accountMaintenanceHint' }
 ] as const
 const rewardNav = [
   { path: '/operations/rewards/checkin', key: 'checkinRewards', hint: 'checkinRewardsHint' },
