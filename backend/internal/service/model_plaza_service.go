@@ -36,7 +36,8 @@ type PlazaModel struct {
 //
 // 与 AvailableGroupRef 相比多了 Description 与 Models；Models 来自该分组关联渠道的
 // 支持模型（普通分组按分组平台隔离，Composite 分组展开关联渠道已配置的
-// 具体平台），与「可用渠道」页口径一致。
+// 具体平台）。「可用渠道」页的模型枚举改自账号白名单，但定价沿用这里的实收口径
+// （见 DisplayPricingFor）。
 type PlazaGroup struct {
 	ID                 int64
 	Name               string
@@ -226,6 +227,19 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+// DisplayPricingFor 返回分组内某个模型对用户展示的实收定价，供「可用渠道」页复用。
+//
+// 以渠道定价为底（渠道没配价时先用全局默认价补齐），再按实收口径合成：
+// 分组模型定价优先，其次计费阶梯表，见 fillDisplayPricing。platform 是模型所属的
+// 具体平台；非具体平台（composite 路由公开 ID）传空，按分组自身平台解析。
+func (s *ModelPlazaService) DisplayPricingFor(ctx context.Context, group *Group, name, platform string, channelPricing *ChannelModelPricing) *PlazaModel {
+	supported := []SupportedModel{{Name: name, Platform: platform, Pricing: channelPricing}}
+	fillGlobalPricingFallback(s.pricingService, supported)
+	model := &PlazaModel{Name: name, Platform: platform, Pricing: supported[0].Pricing}
+	s.fillDisplayPricing(ctx, model, group)
+	return model
 }
 
 // fillDisplayPricing 把模型的展示定价换成实收口径：

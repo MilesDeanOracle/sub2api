@@ -25,7 +25,8 @@
       >
         {{ model.platform }}
       </span>
-      {{ model.name }}
+      <!-- 模型名单独成块：父级限制宽度时才会显示省略号（文本节点直接放在 flex 容器里只会被裁切） -->
+      <span class="min-w-0 truncate">{{ model.name }}</span>
     </span>
 
     <!-- Teleport to body so the popover is not clipped by card/overflow-hidden

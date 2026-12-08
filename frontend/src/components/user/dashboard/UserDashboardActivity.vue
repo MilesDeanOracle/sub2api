@@ -204,13 +204,18 @@ async function loadSample() {
   try {
     const [settings, channels] = await Promise.all([authAPI.getPublicSettings(), userChannelsAPI.getAvailable()])
     baseURL.value = settings.api_base_url || window.location.origin
-    const platforms = channels.flatMap(channel => channel.platforms)
-    const textModels = (names: string[]) => names.filter(name => !/(image|embedding|audio|speech|video|dall-e)/i.test(name))
-    const selected = platforms.find(entry => entry.platform === 'openai' && textModels(entry.supported_models.map(item => item.name)).length) || platforms.find(entry => entry.platform === 'anthropic' && textModels(entry.supported_models.map(item => item.name)).length)
+    // 示例命令按平台各取一份文本模型清单（跨分组去重）：优先 OpenAI，其次 Anthropic。
+    const names: Record<'openai' | 'anthropic', string[]> = { openai: [], anthropic: [] }
+    for (const entry of channels) for (const item of entry.supported_models) {
+      if (item.platform !== 'openai' && item.platform !== 'anthropic') continue
+      if (/(image|embedding|audio|speech|video|dall-e)/i.test(item.name)) continue
+      if (!names[item.platform].includes(item.name)) names[item.platform].push(item.name)
+    }
+    const selected = names.openai.length ? 'openai' : names.anthropic.length ? 'anthropic' : ''
     if (selected) {
-      platform.value = selected.platform
-      availableModels.value = textModels(selected.supported_models.map(item => item.name))
-      model.value = availableModels.value[0]
+      platform.value = selected
+      availableModels.value = names[selected]
+      model.value = names[selected][0]
     }
   } catch { /* Keep a visible placeholder until channel settings are available. */ }
 }

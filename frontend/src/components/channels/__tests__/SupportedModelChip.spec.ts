@@ -106,4 +106,14 @@ describe('SupportedModelChip', () => {
     expect(document.body.textContent).toContain('$20 / $75')
     wrapper.unmount()
   })
+
+  it('keeps the model name in its own truncating block so a width-capped chip shows an ellipsis', () => {
+    const wrapper = mount(SupportedModelChip, {
+      props: { model: { name: 'us.anthropic.claude-3-5-sonnet-20241022-v2:0', platform: '', pricing: null } }
+    })
+
+    const name = wrapper.get('span.truncate')
+    expect(name.text()).toBe('us.anthropic.claude-3-5-sonnet-20241022-v2:0')
+    expect(name.classes()).toContain('min-w-0')
+  })
 })

@@ -1415,24 +1415,13 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 
-	// Get available models from account configurations for the selected group platform.
-	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
-	if platform == service.PlatformAnthropic {
-		var group *service.Group
-		if apiKey != nil {
-			group = apiKey.Group
-		}
-		source := availableModels
-		if group != nil && group.ModelAllowlistEnabled() {
-			source = modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
-		} else if len(source) == 0 {
-			source = defaultModelIDsForPlatform(platform)
-		}
-		expanded := h.gatewayService.ExpandAnthropicLongContextModels(c.Request.Context(), group, source)
-		if len(availableModels) > 0 || len(expanded) > len(source) || (group != nil && group.ModelAllowlistEnabled()) {
-			availableModels = expanded
-		}
+	var group *service.Group
+	if apiKey != nil {
+		group = apiKey.Group
 	}
+
+	// Get available models from account configurations for the selected group platform.
+	availableModels := groupListableModels(c.Request.Context(), h.gatewayService, group, platform)
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
 		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
@@ -1546,21 +1535,59 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 	return fallbackModels
 }
 
-// compositeAvailableModels lists the models the composite group can serve.
-// includeSystemOne adds TypeSafe models, which only work through /v1/systemone;
-// LLM client catalogs (Codex) must exclude them.
-func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *int64, endpoint string, includeSystemOne bool) []string {
-	if h == nil || h.gatewayService == nil {
+// groupListableModels returns the models a group's accounts declare on a concrete
+// platform, with Anthropic's long-context variants expanded. It is the shared core
+// of GET /v1/models and the 可用渠道 page; the group's model allowlist is left to
+// the caller.
+//
+// nil means no account declares a mapping, so callers fall back to the platform's
+// default list. An empty slice is authoritative instead (e.g. a fully retired
+// OpenAI catalog must not resurrect the defaults).
+func groupListableModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group, platform string) []string {
+	var groupID *int64
+	if group != nil {
+		groupID = &group.ID
+	}
+	availableModels := gatewayService.GetAvailableModels(ctx, groupID, platform)
+	if platform != service.PlatformAnthropic {
+		return availableModels
+	}
+
+	source := availableModels
+	if group != nil && group.ModelAllowlistEnabled() {
+		source = modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
+	} else if len(source) == 0 {
+		source = defaultModelIDsForPlatform(platform)
+	}
+	expanded := gatewayService.ExpandAnthropicLongContextModels(ctx, group, source)
+	if len(availableModels) > 0 || len(expanded) > len(source) || (group != nil && group.ModelAllowlistEnabled()) {
+		return expanded
+	}
+	return availableModels
+}
+
+// listedGroupModel is one model a group can list, with the concrete platform it
+// belongs to.
+type listedGroupModel struct {
+	Name     string
+	Platform string
+}
+
+// compositeAvailableModelsWithPlatform is compositeAvailableModels keeping each
+// model's platform. A route public ID that no account mapping contains carries the
+// composite platform itself.
+func compositeAvailableModelsWithPlatform(ctx context.Context, gatewayService *service.GatewayService, groupID *int64, endpoint string, includeSystemOne bool) []listedGroupModel {
+	if gatewayService == nil {
 		return nil
 	}
 	seen := make(map[string]struct{})
-	models := make([]string, 0)
-	schedulablePlatforms := h.gatewayService.GetSchedulablePlatforms(ctx, groupID)
+	models := make([]listedGroupModel, 0)
+	schedulablePlatforms := gatewayService.GetSchedulablePlatforms(ctx, groupID)
 	for _, platform := range domain.CompositePrecedencePlatformIDs() {
 		if platform == service.PlatformTypeSafe && !includeSystemOne {
 			continue
 		}
-		platformModels := h.gatewayService.GetAvailableModels(ctx, groupID, platform)
+		platformModels := gatewayService.GetAvailableModels(ctx, groupID, platform)
 		if len(platformModels) == 0 && (platform != service.PlatformOpenAI || platformModels == nil) {
 			// CN 供应商没有静态默认模型列表（defaultModelIDsForPlatform 的
 			// default 分支是 Claude 列表），composite 下只暴露账号映射键。
@@ -1577,20 +1604,38 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 				continue
 			}
 			seen[model] = struct{}{}
-			models = append(models, model)
+			models = append(models, listedGroupModel{Name: model, Platform: platform})
 		}
 	}
 	// A route can expose a public ID that no account model mapping contains.
 	// On lookup failure, retain the existing account-derived catalog only.
-	if routeModels, err := h.gatewayService.GetCompositeRouteModels(ctx, groupID, endpoint, includeSystemOne); err == nil {
+	if routeModels, err := gatewayService.GetCompositeRouteModels(ctx, groupID, endpoint, includeSystemOne); err == nil {
 		for _, model := range routeModels {
 			if _, ok := seen[model]; !ok {
 				seen[model] = struct{}{}
-				models = append(models, model)
+				models = append(models, listedGroupModel{Name: model, Platform: service.PlatformComposite})
 			}
 		}
 	}
 	return models
+}
+
+// compositeAvailableModels lists the models the composite group can serve.
+// includeSystemOne adds TypeSafe models, which only work through /v1/systemone;
+// LLM client catalogs (Codex) must exclude them.
+func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *int64, endpoint string, includeSystemOne bool) []string {
+	if h == nil {
+		return nil
+	}
+	entries := compositeAvailableModelsWithPlatform(ctx, h.gatewayService, groupID, endpoint, includeSystemOne)
+	if entries == nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	return names
 }
 
 func writeModelsList(c *gin.Context, platform string, modelIDs []string) {

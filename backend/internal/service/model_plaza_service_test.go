@@ -582,3 +582,85 @@ func TestListGroups_TimePricingPassthrough(t *testing.T) {
 	// 展示单价为标准时段价
 	require.InDelta(t, 0.28e-6, *m.Pricing.InputPrice, 1e-15)
 }
+
+func TestDisplayPricingFor_ChannelThenGlobalDefault(t *testing.T) {
+	// 渠道配了价用渠道价；渠道没配价按仓库原有的默认方式取全局默认价；都查不到则为空。
+	pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"claude-sonnet": {
+			Mode:                        "chat",
+			InputCostPerToken:           3e-6,
+			OutputCostPerToken:          1.5e-5,
+			CacheCreationInputTokenCost: 3.75e-6,
+			CacheReadInputTokenCost:     3e-7,
+		},
+	})
+	group := &Group{ID: 10, Name: "g", Platform: PlatformAnthropic, RateMultiplier: 1}
+	svc := NewModelPlazaService(nil, nil, pricingSvc, nil, nil)
+
+	channelPrice := &ChannelModelPricing{BillingMode: BillingModeToken, InputPrice: testPtrFloat64(1e-6), OutputPrice: testPtrFloat64(2e-5)}
+	model := svc.DisplayPricingFor(context.Background(), group, "claude-sonnet", PlatformAnthropic, channelPrice)
+	require.Equal(t, "claude-sonnet", model.Name)
+	require.Equal(t, PlatformAnthropic, model.Platform)
+	require.Same(t, channelPrice, model.Pricing)
+
+	model = svc.DisplayPricingFor(context.Background(), group, "claude-sonnet", PlatformAnthropic, nil)
+	require.NotNil(t, model.Pricing)
+	require.InDelta(t, 3e-6, *model.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 1.5e-5, *model.Pricing.OutputPrice, 1e-12)
+
+	model = svc.DisplayPricingFor(context.Background(), group, "unknown-model-xyz", PlatformAnthropic, nil)
+	require.Nil(t, model.Pricing)
+}
+
+func TestDisplayPricingFor_GroupPricingWinsWithoutMutatingChannelPrice(t *testing.T) {
+	group := &Group{ID: 10, Platform: PlatformAnthropic, ModelPricing: []ChannelModelPricing{{
+		Models: []string{"claude-sonnet"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(9e-6),
+	}}}
+	svc := NewModelPlazaService(nil, nil, nil, nil, nil)
+	channelPrice := &ChannelModelPricing{BillingMode: BillingModeToken, InputPrice: testPtrFloat64(3e-6)}
+
+	model := svc.DisplayPricingFor(context.Background(), group, "claude-sonnet", PlatformAnthropic, channelPrice)
+
+	require.InDelta(t, 9e-6, *model.Pricing.InputPrice, 1e-15)
+	// 渠道定价指针来自渠道缓存共享数据，不能被改写
+	require.InDelta(t, 3e-6, *channelPrice.InputPrice, 1e-15)
+}
+
+func TestDisplayPricingFor_MatchesModelPlazaListGroups(t *testing.T) {
+	// 「可用渠道」页的展示价与模型广场完全一致：同一渠道定价经两条路径得到相同结果
+	// （token 阶梯按分组开关、图片模型按分组档位合成）。
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformOpenAI, Models: []string{"gpt-5.4"}, BillingMode: BillingModeToken},
+			{Platform: PlatformOpenAI, Models: []string{"gpt-image-2"}, BillingMode: BillingModeImage, PerRequestPrice: testPtrFloat64(0.04)},
+		},
+	}}
+	groups := []Group{{
+		ID: 10, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1, LongContextPricingEnabled: true,
+		ImagePrice1K: testPtrFloat64(0.02),
+	}}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI},
+		newStubPricingServiceFromJSON(t, openAILadderCatalogJSON))
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	listed := plazaModelsByName(out[0].Models)
+	require.Len(t, listed, 2)
+
+	for i := range channels[0].ModelPricing {
+		channelPricing := &channels[0].ModelPricing[i]
+		model := svc.DisplayPricingFor(context.Background(), &groups[0], channelPricing.Models[0], PlatformOpenAI, channelPricing)
+		require.Equal(t, listed[channelPricing.Models[0]].Pricing, model.Pricing, channelPricing.Models[0])
+	}
+}
+
+func TestDisplayPricingFor_NilGroupKeepsChannelPricing(t *testing.T) {
+	channelPrice := &ChannelModelPricing{BillingMode: BillingModeImage, PerRequestPrice: testPtrFloat64(0.04)}
+	svc := NewModelPlazaService(nil, nil, nil, nil, nil)
+
+	model := svc.DisplayPricingFor(context.Background(), nil, "gpt-image-2", PlatformOpenAI, channelPrice)
+
+	require.Same(t, channelPrice, model.Pricing)
+}

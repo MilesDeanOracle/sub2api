@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,247 +28,251 @@ func TestUserAvailableChannel_Unauthenticated401(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-func TestFilterUserVisibleGroups_IntersectionOnly(t *testing.T) {
-	// 渠道挂在 {g1, g2, g3}，用户只允许 {g1, g3} —— 响应必须仅含 g1/g3。
-	groups := []service.AvailableGroupRef{
-		{ID: 1, Name: "g1", Platform: "anthropic"},
-		{ID: 2, Name: "g2", Platform: "anthropic"},
-		{ID: 3, Name: "g3", Platform: "openai"},
-	}
-	allowed := map[int64]struct{}{1: {}, 3: {}}
+// availableChannelRepoStub 只实现渠道缓存构建用到的两个查询。
+type availableChannelRepoStub struct {
+	service.ChannelRepository
 
-	visible := filterUserVisibleGroups(groups, allowed)
-	require.Len(t, visible, 2)
-	ids := []int64{visible[0].ID, visible[1].ID}
-	require.ElementsMatch(t, []int64{1, 3}, ids)
+	channels       []service.Channel
+	groupPlatforms map[int64]string
 }
 
-func TestToUserSupportedModels_FiltersByAllowedPlatforms(t *testing.T) {
-	// 用户可访问分组只覆盖 anthropic；anthropic 平台的模型保留，openai 模型被剔除。
-	src := []service.SupportedModel{
-		{Name: "claude-sonnet-4-6", Platform: "anthropic", Pricing: nil},
-		{Name: "gpt-4o", Platform: "openai", Pricing: nil},
-	}
-	allowed := map[string]struct{}{"anthropic": {}}
-	out := toUserSupportedModels(src, allowed)
-	require.Len(t, out, 1)
-	require.Equal(t, "claude-sonnet-4-6", out[0].Name)
+func (s *availableChannelRepoStub) ListAll(context.Context) ([]service.Channel, error) {
+	return s.channels, nil
 }
 
-func TestToUserSupportedModels_NilAllowedPlatformsKeepsAll(t *testing.T) {
-	// 显式传 nil allowedPlatforms 表示不做过滤。
-	src := []service.SupportedModel{
-		{Name: "a", Platform: "anthropic"},
-		{Name: "b", Platform: "openai"},
+func (s *availableChannelRepoStub) GetGroupPlatforms(_ context.Context, groupIDs []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(groupIDs))
+	for _, id := range groupIDs {
+		out[id] = s.groupPlatforms[id]
 	}
-	require.Len(t, toUserSupportedModels(src, nil), 2)
+	return out, nil
 }
 
-func TestUserAvailableChannel_FieldWhitelist(t *testing.T) {
-	// 通过序列化 userAvailableChannel 结构体验证响应形状：
-	// 只有 name / description / platforms；不含管理端字段。
-	row := userAvailableChannel{
-		Name:        "ch",
-		Description: "d",
-		Platforms: []userChannelPlatformSection{
-			{
-				Platform:        "anthropic",
-				Groups:          []userAvailableGroup{{ID: 1, Name: "g1", Platform: "anthropic"}},
-				SupportedModels: []userSupportedModel{},
-			},
+func availableChannelPrice(value float64) *float64 { return &value }
+
+// availableChannelGatewayForTest 用模型列表测试同一套桩构造 GatewayService。
+func availableChannelGatewayForTest(repo service.AccountRepository) *service.GatewayService {
+	return newGatewayModelsHandlerForTest(repo).gatewayService
+}
+
+func whitelistedAccount(id int64, platform string, models ...string) service.Account {
+	mapping := make(map[string]any, len(models))
+	for _, model := range models {
+		mapping[model] = model
+	}
+	return service.Account{ID: id, Platform: platform, Credentials: map[string]any{"model_mapping": mapping}}
+}
+
+func listedModelNames(models []listedGroupModel) []string {
+	names := make([]string, 0, len(models))
+	for _, model := range models {
+		names = append(names, model.Name)
+	}
+	return names
+}
+
+func TestAvailableChannelGroupModels_UsesAccountWhitelists(t *testing.T) {
+	// 分组的模型来自其账号的白名单并集，而不是渠道管理里配置的模型。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		7: {
+			whitelistedAccount(1, service.PlatformAnthropic, "claude-a", "claude-b"),
+			whitelistedAccount(2, service.PlatformAnthropic, "claude-b", "claude-c"),
 		},
+	}}
+	group := &service.Group{ID: 7, Platform: service.PlatformAnthropic}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	require.Equal(t, []string{"claude-a", "claude-b", "claude-c"}, listedModelNames(models))
+	for _, model := range models {
+		require.Equal(t, service.PlatformAnthropic, model.Platform)
 	}
-	raw, err := json.Marshal(row)
+}
+
+func TestAvailableChannelGroupModels_FallsBackToPlatformDefaultsWithoutAccounts(t *testing.T) {
+	// 没有可调度账号时与 /v1/models 一致：展示平台默认列表。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{}}
+	group := &service.Group{ID: 8, Platform: service.PlatformAnthropic}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	require.Equal(t, defaultModelIDsForPlatform(service.PlatformAnthropic), listedModelNames(models))
+}
+
+func TestAvailableChannelGroupModels_AppliesModelAllowlist(t *testing.T) {
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		9: {whitelistedAccount(1, service.PlatformAnthropic, "claude-a", "claude-b")},
+	}}
+	group := &service.Group{
+		ID:             9,
+		Platform:       service.PlatformAnthropic,
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"claude-a"}},
+	}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	require.Equal(t, []string{"claude-a"}, listedModelNames(models))
+}
+
+func TestAvailableChannelGroupModels_CompositeKeepsEachModelsPlatform(t *testing.T) {
+	// Composite 分组按具体平台展开，每个模型带上自己所属的平台。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		10: {
+			whitelistedAccount(1, service.PlatformOpenAI, "gpt-x"),
+			whitelistedAccount(2, service.PlatformAnthropic, "claude-a"),
+		},
+	}}
+	group := &service.Group{ID: 10, Platform: service.PlatformComposite}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	byName := make(map[string]string, len(models))
+	for _, model := range models {
+		byName[model.Name] = model.Platform
+	}
+	require.Equal(t, map[string]string{
+		"gpt-x":    service.PlatformOpenAI,
+		"claude-a": service.PlatformAnthropic,
+	}, byName)
+}
+
+func TestAvailableChannelGroupModels_NilGroup(t *testing.T) {
+	require.Nil(t, availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(&gatewayModelsAccountRepoStub{}), nil))
+}
+
+func TestBuildGroupEntry_GroupsModelsAndChannel(t *testing.T) {
+	// 一行 = 一个分组：分组概要、所属渠道名称，以及每个模型在该分组内的定价。
+	priced := service.ChannelModelPricing{
+		Platform:    service.PlatformAnthropic,
+		Models:      []string{"claude-a"},
+		BillingMode: service.BillingModeToken,
+		InputPrice:  availableChannelPrice(3e-6),
+		OutputPrice: availableChannelPrice(1.5e-5),
+	}
+	repo := &availableChannelRepoStub{
+		channels: []service.Channel{{
+			ID:           5,
+			Name:         "官方直连",
+			Description:  "直连渠道",
+			Status:       service.StatusActive,
+			GroupIDs:     []int64{7},
+			ModelPricing: []service.ChannelModelPricing{priced},
+		}},
+		groupPlatforms: map[int64]string{7: service.PlatformAnthropic},
+	}
+	// 不接计费与全局定价：展示价就是渠道定价，便于断言查找结果。
+	h := &AvailableChannelHandler{
+		channelService:    service.NewChannelService(repo, nil, nil, nil, nil),
+		modelPlazaService: service.NewModelPlazaService(nil, nil, nil, nil, nil),
+	}
+	group := &service.Group{
+		ID:               7,
+		Name:             "g-main",
+		Platform:         service.PlatformAnthropic,
+		SubscriptionType: "subscription",
+		RateMultiplier:   0.5,
+		IsExclusive:      true,
+	}
+	models := []listedGroupModel{
+		{Name: "claude-a", Platform: service.PlatformAnthropic},
+		{Name: "claude-b", Platform: service.PlatformAnthropic},
+	}
+
+	entry := h.buildGroupEntry(context.Background(), group, models, "")
+
+	require.Equal(t, userAvailableGroup{
+		ID: 7, Name: "g-main", Platform: service.PlatformAnthropic, SubscriptionType: "subscription",
+		RateMultiplier: 0.5, IsExclusive: true,
+	}, entry.Group)
+	require.Equal(t, &userAvailableChannelRef{Name: "官方直连", Description: "直连渠道"}, entry.Channel)
+	require.Len(t, entry.SupportedModels, 2)
+	require.Equal(t, "claude-a", entry.SupportedModels[0].Name)
+	require.Equal(t, service.PlatformAnthropic, entry.SupportedModels[0].Platform)
+	require.Equal(t, availableChannelPrice(3e-6), entry.SupportedModels[0].Pricing.InputPrice)
+	require.Equal(t, availableChannelPrice(1.5e-5), entry.SupportedModels[0].Pricing.OutputPrice)
+	// 渠道没给 claude-b 配价，也没有全局默认价可用：定价为空而不是编一个。
+	require.Nil(t, entry.SupportedModels[1].Pricing)
+}
+
+func TestBuildGroupEntry_GroupPricingWinsOverChannelPricing(t *testing.T) {
+	channelPrice := service.ChannelModelPricing{
+		Platform:    service.PlatformAnthropic,
+		Models:      []string{"claude-a"},
+		BillingMode: service.BillingModeToken,
+		InputPrice:  availableChannelPrice(3e-6),
+	}
+	repo := &availableChannelRepoStub{
+		channels: []service.Channel{{
+			ID: 5, Name: "ch", Status: service.StatusActive, GroupIDs: []int64{7},
+			ModelPricing: []service.ChannelModelPricing{channelPrice},
+		}},
+		groupPlatforms: map[int64]string{7: service.PlatformAnthropic},
+	}
+	h := &AvailableChannelHandler{
+		channelService:    service.NewChannelService(repo, nil, nil, nil, nil),
+		modelPlazaService: service.NewModelPlazaService(nil, nil, nil, nil, nil),
+	}
+	group := &service.Group{
+		ID:       7,
+		Platform: service.PlatformAnthropic,
+		ModelPricing: []service.ChannelModelPricing{{
+			Models:      []string{"claude-a"},
+			BillingMode: service.BillingModeToken,
+			InputPrice:  availableChannelPrice(9e-6),
+		}},
+	}
+
+	entry := h.buildGroupEntry(context.Background(), group, []listedGroupModel{{Name: "claude-a", Platform: service.PlatformAnthropic}}, "")
+
+	require.Equal(t, availableChannelPrice(9e-6), entry.SupportedModels[0].Pricing.InputPrice)
+}
+
+func TestBuildGroupEntry_WithoutChannelOrServices(t *testing.T) {
+	h := &AvailableChannelHandler{}
+	group := &service.Group{ID: 1, Name: "g", Platform: service.PlatformOpenAI, PeakRateEnabled: true, PeakStart: "08:00", PeakEnd: "10:00", PeakRateMultiplier: 1.5}
+
+	entry := h.buildGroupEntry(context.Background(), group, []listedGroupModel{{Name: "gpt-x", Platform: service.PlatformOpenAI}}, "")
+
+	require.Nil(t, entry.Channel)
+	require.Nil(t, entry.SupportedModels[0].Pricing)
+	require.Equal(t, "08:00", entry.Group.PeakStart)
+	require.Equal(t, 1.5, entry.Group.PeakRateMultiplier)
+}
+
+func TestUserAvailableGroupEntry_FieldWhitelist(t *testing.T) {
+	// 响应只暴露用户需要的字段：分组概要、渠道名称、模型与定价。
+	entry := userAvailableGroupEntry{
+		Group:           userAvailableGroup{ID: 7, Name: "g", Platform: "anthropic"},
+		Channel:         &userAvailableChannelRef{Name: "ch", Description: "desc"},
+		SupportedModels: []userSupportedModel{{Name: "claude-a", Platform: "anthropic", Pricing: toUserPricing(&service.ChannelModelPricing{BillingMode: service.BillingModeToken})}},
+	}
+
+	body, err := json.Marshal(entry)
 	require.NoError(t, err)
+
 	var decoded map[string]any
-	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.NoError(t, json.Unmarshal(body, &decoded))
+	require.ElementsMatch(t, []string{"group", "channel", "supported_models"}, mapKeys(decoded))
+	group := decoded["group"].(map[string]any)
+	require.ElementsMatch(t, []string{
+		"id", "name", "platform", "subscription_type", "rate_multiplier",
+		"peak_rate_enabled", "peak_start", "peak_end", "peak_rate_multiplier", "is_exclusive",
+	}, mapKeys(group))
+	channel := decoded["channel"].(map[string]any)
+	require.ElementsMatch(t, []string{"name", "description"}, mapKeys(channel))
+	model := decoded["supported_models"].([]any)[0].(map[string]any)
+	require.ElementsMatch(t, []string{"name", "platform", "pricing"}, mapKeys(model))
 
-	for _, key := range []string{"id", "status", "billing_model_source", "restrict_models"} {
-		_, exists := decoded[key]
-		require.Falsef(t, exists, "user DTO must not expose %q", key)
-	}
-	for _, key := range []string{"name", "description", "platforms"} {
-		_, exists := decoded[key]
-		require.Truef(t, exists, "user DTO must expose %q", key)
-	}
-
-	// 验证 section 的字段（platform / groups / supported_models）。
-	rawSection, err := json.Marshal(row.Platforms[0])
+	// 没有渠道时输出 null，前端据此隐藏渠道名。
+	withoutChannel, err := json.Marshal(userAvailableGroupEntry{})
 	require.NoError(t, err)
-	var sectionDecoded map[string]any
-	require.NoError(t, json.Unmarshal(rawSection, &sectionDecoded))
-	for _, key := range []string{"platform", "groups", "supported_models"} {
-		_, exists := sectionDecoded[key]
-		require.Truef(t, exists, "platform section must expose %q", key)
-	}
-
-	// Group DTO 暴露区分专属/公开、订阅类型、默认倍率和高峰倍率规则所需的字段，
-	// 前端据此渲染 GroupBadge 并与 API 密钥页保持一致的视觉。
-	rawGroup, err := json.Marshal(row.Platforms[0].Groups[0])
-	require.NoError(t, err)
-	var groupDecoded map[string]any
-	require.NoError(t, json.Unmarshal(rawGroup, &groupDecoded))
-	for _, key := range []string{"id", "name", "platform", "subscription_type", "rate_multiplier", "peak_rate_enabled", "peak_start", "peak_end", "peak_rate_multiplier", "is_exclusive"} {
-		_, exists := groupDecoded[key]
-		require.Truef(t, exists, "group DTO must expose %q", key)
-	}
-
-	// pricing interval 白名单：不应暴露 id / sort_order。
-	inputMultiplier := 2.0
-	outputMultiplier := 1.5
-	cacheWriteMultiplier := 2.0
-	cacheReadMultiplier := 2.0
-	pricing := toUserPricing(&service.ChannelModelPricing{
-		BillingMode:                service.BillingModeToken,
-		ReasoningEffortMultipliers: map[string]float64{"high": 1.5, "max": 3},
-		Intervals: []service.PricingInterval{
-			{
-				ID: 7, MinTokens: 0, MaxTokens: nil, SortOrder: 3,
-				InputMultiplier: &inputMultiplier, OutputMultiplier: &outputMultiplier,
-				CacheWriteMultiplier: &cacheWriteMultiplier, CacheReadMultiplier: &cacheReadMultiplier,
-			},
-		},
-	})
-	require.NotNil(t, pricing)
-	require.Equal(t, map[string]float64{"high": 1.5, "max": 3}, pricing.ReasoningEffortMultipliers)
-	require.Len(t, pricing.Intervals, 1)
-	rawIv, err := json.Marshal(pricing.Intervals[0])
-	require.NoError(t, err)
-	var ivDecoded map[string]any
-	require.NoError(t, json.Unmarshal(rawIv, &ivDecoded))
-	for _, key := range []string{"id", "pricing_id", "sort_order"} {
-		_, exists := ivDecoded[key]
-		require.Falsef(t, exists, "user pricing interval must not expose %q", key)
-	}
-	for key, want := range map[string]float64{
-		"input_multiplier": inputMultiplier, "output_multiplier": outputMultiplier,
-		"cache_write_multiplier": cacheWriteMultiplier, "cache_read_multiplier": cacheReadMultiplier,
-	} {
-		got, exists := ivDecoded[key]
-		require.Truef(t, exists, "user pricing interval must expose %q", key)
-		require.InDelta(t, want, got.(float64), 1e-12)
-	}
+	require.Contains(t, string(withoutChannel), `"channel":null`)
 }
 
-func TestBuildPlatformSections_GroupsByPlatform(t *testing.T) {
-	// 一个渠道横跨 anthropic / openai / 空平台：应该生成 2 个 section，
-	// 按 platform 字母序排序，各自 groups 和 supported_models 只含同平台条目。
-	ch := service.AvailableChannel{
-		Name: "ch",
-		SupportedModels: []service.SupportedModel{
-			{Name: "claude-sonnet-4-6", Platform: "anthropic"},
-			{Name: "gpt-4o", Platform: "openai"},
-		},
+func mapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
 	}
-	visible := []userAvailableGroup{
-		{ID: 1, Name: "g-openai", Platform: "openai"},
-		{ID: 2, Name: "g-ant", Platform: "anthropic"},
-		{ID: 3, Name: "g-empty", Platform: ""},
-	}
-	sections := buildPlatformSections(ch, visible)
-	require.Len(t, sections, 2)
-	require.Equal(t, "anthropic", sections[0].Platform)
-	require.Equal(t, "openai", sections[1].Platform)
-	require.Len(t, sections[0].Groups, 1)
-	require.Equal(t, int64(2), sections[0].Groups[0].ID)
-	require.Len(t, sections[0].SupportedModels, 1)
-	require.Equal(t, "claude-sonnet-4-6", sections[0].SupportedModels[0].Name)
-}
-
-func TestBuildPlatformSections_CompositeGroupExpandsAcrossConfiguredModelPlatforms(t *testing.T) {
-	anthropicPrice := 3e-6
-	openAIPrice := 2.5e-6
-	ch := service.AvailableChannel{
-		Name: "composite-channel",
-		SupportedModels: []service.SupportedModel{
-			{
-				Name:     "claude-sonnet-4-6",
-				Platform: service.PlatformAnthropic,
-				Pricing:  &service.ChannelModelPricing{InputPrice: &anthropicPrice},
-			},
-			{
-				Name:     "gpt-5",
-				Platform: service.PlatformOpenAI,
-				Pricing:  &service.ChannelModelPricing{InputPrice: &openAIPrice},
-			},
-		},
-	}
-	visible := []userAvailableGroup{
-		{ID: 9, Name: "composite", Platform: service.PlatformComposite},
-	}
-
-	sections := buildPlatformSections(ch, visible)
-
-	require.Len(t, sections, 2)
-	require.Equal(t, service.PlatformAnthropic, sections[0].Platform)
-	require.Equal(t, service.PlatformOpenAI, sections[1].Platform)
-	for _, section := range sections {
-		require.Len(t, section.Groups, 1)
-		require.Equal(t, int64(9), section.Groups[0].ID)
-		require.Equal(t, service.PlatformComposite, section.Groups[0].Platform)
-		require.Len(t, section.SupportedModels, 1)
-		require.Equal(t, section.Platform, section.SupportedModels[0].Platform)
-		require.NotNil(t, section.SupportedModels[0].Pricing)
-	}
-	require.Equal(t, "claude-sonnet-4-6", sections[0].SupportedModels[0].Name)
-	require.Equal(t, "gpt-5", sections[1].SupportedModels[0].Name)
-}
-
-func TestBuildPlatformSections_OrdinaryGroupRemainsPlatformIsolated(t *testing.T) {
-	ch := service.AvailableChannel{
-		SupportedModels: []service.SupportedModel{
-			{Name: "claude-sonnet-4-6", Platform: service.PlatformAnthropic},
-			{Name: "gpt-5", Platform: service.PlatformOpenAI},
-		},
-	}
-	visible := []userAvailableGroup{
-		{ID: 1, Name: "anthropic-only", Platform: service.PlatformAnthropic},
-	}
-
-	sections := buildPlatformSections(ch, visible)
-
-	require.Len(t, sections, 1)
-	require.Equal(t, service.PlatformAnthropic, sections[0].Platform)
-	require.Len(t, sections[0].SupportedModels, 1)
-	require.Equal(t, "claude-sonnet-4-6", sections[0].SupportedModels[0].Name)
-}
-
-func TestBuildPlatformSections_CompositeAndOrdinaryGroupsShareConcreteSection(t *testing.T) {
-	ch := service.AvailableChannel{
-		SupportedModels: []service.SupportedModel{
-			{Name: "claude-sonnet-4-6", Platform: service.PlatformAnthropic},
-			{Name: "gpt-5", Platform: service.PlatformOpenAI},
-		},
-	}
-	visible := []userAvailableGroup{
-		{ID: 1, Name: "anthropic-only", Platform: service.PlatformAnthropic},
-		{ID: 9, Name: "composite", Platform: service.PlatformComposite},
-	}
-
-	sections := buildPlatformSections(ch, visible)
-
-	require.Len(t, sections, 2)
-	require.Equal(t, service.PlatformAnthropic, sections[0].Platform)
-	require.Equal(t, []int64{1, 9}, []int64{
-		sections[0].Groups[0].ID,
-		sections[0].Groups[1].ID,
-	})
-	require.Equal(t, service.PlatformOpenAI, sections[1].Platform)
-	require.Len(t, sections[1].Groups, 1)
-	require.Equal(t, int64(9), sections[1].Groups[0].ID)
-}
-
-func TestBuildPlatformSections_CompositeWithoutModelsKeepsEmptyCompositeSection(t *testing.T) {
-	visible := []userAvailableGroup{
-		{ID: 9, Name: "composite", Platform: service.PlatformComposite},
-	}
-
-	sections := buildPlatformSections(service.AvailableChannel{
-		SupportedModels: []service.SupportedModel{{Name: "invalid-without-platform"}},
-	}, visible)
-
-	require.Len(t, sections, 1)
-	require.Equal(t, service.PlatformComposite, sections[0].Platform)
-	require.Len(t, sections[0].Groups, 1)
-	require.Empty(t, sections[0].SupportedModels)
+	return keys
 }

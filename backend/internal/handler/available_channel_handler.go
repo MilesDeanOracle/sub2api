@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"sort"
+	"context"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -12,29 +12,36 @@ import (
 
 // AvailableChannelHandler 处理用户侧「可用渠道」查询。
 //
-// 用户侧接口委托 ChannelService.ListAvailable，并在返回前做四层过滤：
-//  1. 行过滤：只保留状态为 Active 且与当前用户可访问分组有交集的渠道；
-//  2. 分组过滤：渠道的 Groups 只保留用户可访问的那些；
-//  3. 平台过滤：普通分组只保留自身平台模型；Composite 分组按渠道已配置的具体模型平台
-//     展开。这样既防止普通分组跨平台泄漏，也让 Composite 正确展示其多平台能力；
-//  4. 字段白名单：仅返回用户需要的字段（省略 BillingModelSource / RestrictModels
-//     / 内部 ID / Status 等管理字段）。
+// 页面以分组为行：每个分组展示其账号此刻真正提供的模型，以及每个模型在该分组内的
+// 实收定价。模型来自账号白名单（与 GET /v1/models 同口径），而不是渠道管理里配置的
+// 模型；定价按实际扣费口径：分组模型定价 → 渠道定价 → 全局默认价（LiteLLM）。
+//
+// 返回前按用户裁剪：
+//  1. 行过滤：只保留当前用户可访问的分组；
+//  2. 字段白名单：仅返回用户需要的字段（省略渠道的 BillingModelSource / RestrictModels、
+//     内部 ID / Status 等管理字段）。
 type AvailableChannelHandler struct {
-	channelService *service.ChannelService
-	apiKeyService  *service.APIKeyService
-	settingService *service.SettingService
+	channelService    *service.ChannelService
+	gatewayService    *service.GatewayService
+	modelPlazaService *service.ModelPlazaService
+	apiKeyService     *service.APIKeyService
+	settingService    *service.SettingService
 }
 
 // NewAvailableChannelHandler 创建用户侧可用渠道 handler。
 func NewAvailableChannelHandler(
 	channelService *service.ChannelService,
+	gatewayService *service.GatewayService,
+	modelPlazaService *service.ModelPlazaService,
 	apiKeyService *service.APIKeyService,
 	settingService *service.SettingService,
 ) *AvailableChannelHandler {
 	return &AvailableChannelHandler{
-		channelService: channelService,
-		apiKeyService:  apiKeyService,
-		settingService: settingService,
+		channelService:    channelService,
+		gatewayService:    gatewayService,
+		modelPlazaService: modelPlazaService,
+		apiKeyService:     apiKeyService,
+		settingService:    settingService,
 	}
 }
 
@@ -62,9 +69,13 @@ type userAvailableGroup struct {
 	PeakEnd            string  `json:"peak_end"`
 	PeakRateMultiplier float64 `json:"peak_rate_multiplier"`
 	IsExclusive        bool    `json:"is_exclusive"`
+}
 
-	// 不对外输出；List 按请求语言把 Name 换成译文后丢弃。
-	i18n service.GroupI18n
+// userAvailableChannelRef 分组所属渠道的名称信息；分组没有关联启用中的渠道时为 nil。
+// 渠道只作为次要信息展示，不再决定模型列表。
+type userAvailableChannelRef struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // userSupportedModelPricing 用户可见的定价字段白名单。
@@ -108,26 +119,14 @@ type userSupportedModel struct {
 	Pricing  *userSupportedModelPricing `json:"pricing"`
 }
 
-// userChannelPlatformSection 单渠道内某个平台的子视图：用户可见的分组 + 该平台
-// 支持的模型。按 platform 聚合后让前端可以把渠道名作为 row-group 一次渲染，
-// 后面的平台行按 sections 顺序铺开。
-type userChannelPlatformSection struct {
-	Platform        string               `json:"platform"`
-	Groups          []userAvailableGroup `json:"groups"`
-	SupportedModels []userSupportedModel `json:"supported_models"`
+// userAvailableGroupEntry 用户可见的一行：一个分组及其此刻支持的模型。
+type userAvailableGroupEntry struct {
+	Group           userAvailableGroup       `json:"group"`
+	Channel         *userAvailableChannelRef `json:"channel"`
+	SupportedModels []userSupportedModel     `json:"supported_models"`
 }
 
-// userAvailableChannel 用户可见的渠道条目（白名单字段）。
-//
-// 每个渠道聚合为一条记录，内嵌 platforms 子数组：每个 section 对应一个平台，
-// 包含该平台的 groups 和 supported_models。
-type userAvailableChannel struct {
-	Name        string                       `json:"name"`
-	Description string                       `json:"description"`
-	Platforms   []userChannelPlatformSection `json:"platforms"`
-}
-
-// List 列出当前用户可见的「可用渠道」。
+// List 列出当前用户可见的「可用渠道」，一个分组一条。
 // GET /api/v1/channels/available
 func (h *AvailableChannelHandler) List(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
@@ -139,171 +138,147 @@ func (h *AvailableChannelHandler) List(c *gin.Context) {
 	// Feature 未启用时返回空数组（不暴露渠道信息）。检查放在认证之后，
 	// 保持与未开关前的 401 行为一致：未登录先 401，登录后再按开关决定。
 	if !h.featureEnabled(c) {
-		response.Success(c, []userAvailableChannel{})
+		response.Success(c, []userAvailableGroupEntry{})
 		return
 	}
 
-	userGroups, err := h.apiKeyService.GetAvailableGroups(c.Request.Context(), subject.UserID)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	allowedGroupIDs := make(map[int64]struct{}, len(userGroups))
-	for i := range userGroups {
-		allowedGroupIDs[userGroups[i].ID] = struct{}{}
-	}
-
-	channels, err := h.channelService.ListAvailable(c.Request.Context())
+	groups, err := h.apiKeyService.GetAvailableGroups(c.Request.Context(), subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
 	acceptLanguage := c.GetHeader("Accept-Language")
-	out := make([]userAvailableChannel, 0, len(channels))
-	for _, ch := range channels {
-		if ch.Status != service.StatusActive {
+	out := make([]userAvailableGroupEntry, 0, len(groups))
+	for i := range groups {
+		group := &groups[i]
+		models := availableChannelGroupModels(c.Request.Context(), h.gatewayService, group)
+		if len(models) == 0 {
+			// 此刻不提供任何模型的分组没有可展示的内容。
 			continue
 		}
-		visibleGroups := filterUserVisibleGroups(ch.Groups, allowedGroupIDs)
-		if len(visibleGroups) == 0 {
-			continue
-		}
-		localizeUserAvailableGroups(visibleGroups, acceptLanguage)
-		sections := buildPlatformSections(ch, visibleGroups)
-		if len(sections) == 0 {
-			continue
-		}
-		out = append(out, userAvailableChannel{
-			Name:        ch.Name,
-			Description: ch.Description,
-			Platforms:   sections,
-		})
+		out = append(out, h.buildGroupEntry(c.Request.Context(), group, models, acceptLanguage))
 	}
 
 	response.Success(c, out)
 }
 
-// localizeUserAvailableGroups 把分组名称就地换成请求首选语言的版本。
-func localizeUserAvailableGroups(groups []userAvailableGroup, acceptLanguage string) {
-	for i := range groups {
-		groups[i].Name = groups[i].i18n.LocalizeName(acceptLanguage, groups[i].Name)
-	}
-}
-
-// buildPlatformSections 把一个渠道按 visibleGroups 的平台集合拆成有序的 section 列表：
-// 每个 section 对应一个具体平台，只包含该平台的 groups 和 supported_models。
-//
-// Composite 分组可访问渠道中所有已配置的具体平台，因此会被展开到每个有支持模型的
-// 平台 section。普通分组仍严格留在自身平台，避免跨平台模型信息泄漏。Composite 渠道
-// 尚未配置任何模型时保留 composite section，以便前端继续展示该分组和“未配置模型”状态。
-// 输出按 platform 字母序稳定排序，便于前端等效比较与回归测试。
-func buildPlatformSections(
-	ch service.AvailableChannel,
-	visibleGroups []userAvailableGroup,
-) []userChannelPlatformSection {
-	groupsByPlatform := make(map[string][]userAvailableGroup, 4)
-	compositeGroups := make([]userAvailableGroup, 0, 1)
-	for _, g := range visibleGroups {
-		if g.Platform == "" {
-			continue
-		}
-		if g.Platform == service.PlatformComposite {
-			compositeGroups = append(compositeGroups, g)
-			continue
-		}
-		groupsByPlatform[g.Platform] = append(groupsByPlatform[g.Platform], g)
-	}
-
-	if len(compositeGroups) > 0 {
-		modelPlatforms := make(map[string]struct{}, len(ch.SupportedModels))
-		for i := range ch.SupportedModels {
-			if platform := ch.SupportedModels[i].Platform; platform != "" {
-				modelPlatforms[platform] = struct{}{}
-			}
-		}
-		if len(modelPlatforms) == 0 {
-			groupsByPlatform[service.PlatformComposite] = append(
-				groupsByPlatform[service.PlatformComposite],
-				compositeGroups...,
-			)
-		} else {
-			for platform := range modelPlatforms {
-				groupsByPlatform[platform] = append(groupsByPlatform[platform], compositeGroups...)
-			}
-		}
-	}
-	if len(groupsByPlatform) == 0 {
+// availableChannelGroupModels 返回分组此刻可列出的模型，口径与 GET /v1/models 对该分组
+// 一致：可调度账号的白名单，账号都没配置时回落平台默认列表，再套用分组模型白名单。
+// Composite 分组按具体平台展开，路由公开 ID 归在 composite 平台下。
+func availableChannelGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
+	if group == nil {
 		return nil
 	}
-
-	platforms := make([]string, 0, len(groupsByPlatform))
-	for p := range groupsByPlatform {
-		platforms = append(platforms, p)
+	if group.Platform == service.PlatformComposite {
+		return compositeGroupModels(ctx, gatewayService, group)
 	}
-	sort.Strings(platforms)
 
-	sections := make([]userChannelPlatformSection, 0, len(platforms))
-	for _, platform := range platforms {
-		platformSet := map[string]struct{}{platform: {}}
-		sections = append(sections, userChannelPlatformSection{
-			Platform:        platform,
-			Groups:          groupsByPlatform[platform],
-			SupportedModels: toUserSupportedModels(ch.SupportedModels, platformSet),
-		})
+	platform := group.Platform
+	names := groupListableModels(ctx, gatewayService, group, platform)
+	if group.ModelAllowlistEnabled() {
+		names = group.ModelAllowlist.FilterForListing(modelListingSource(platform, names, defaultModelIDsForPlatform(platform)))
+	} else if names == nil {
+		// nil 表示没有账号声明白名单（等于放行全部），与 /v1/models 一样展示平台默认列表。
+		names = defaultModelIDsForPlatform(platform)
 	}
-	return sections
+	models := make([]listedGroupModel, 0, len(names))
+	for _, name := range names {
+		models = append(models, listedGroupModel{Name: name, Platform: platform})
+	}
+	return models
 }
 
-// filterUserVisibleGroups 仅保留用户可访问的分组。
-func filterUserVisibleGroups(
-	groups []service.AvailableGroupRef,
-	allowed map[int64]struct{},
-) []userAvailableGroup {
-	visible := make([]userAvailableGroup, 0, len(groups))
-	for _, g := range groups {
-		if _, ok := allowed[g.ID]; !ok {
-			continue
+// compositeGroupModels 是 composite 分组的 availableChannelGroupModels：先按具体平台
+// 收集，开启模型白名单时再按白名单过滤（保持原顺序）。
+func compositeGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
+	groupID := &group.ID
+	entries := compositeAvailableModelsWithPlatform(ctx, gatewayService, groupID, "", true)
+	if !group.ModelAllowlistEnabled() {
+		return entries
+	}
+	if len(entries) == 0 {
+		// 与 /v1/models 一致：composite 下没有任何模型时，用 composite 默认列表过白名单。
+		entries = make([]listedGroupModel, 0)
+		for _, name := range defaultModelIDsForPlatform(service.PlatformComposite) {
+			entries = append(entries, listedGroupModel{Name: name, Platform: service.PlatformComposite})
 		}
-		visible = append(visible, userAvailableGroup{
-			ID:                 g.ID,
-			Name:               g.Name,
-			i18n:               g.I18n,
-			Platform:           g.Platform,
-			SubscriptionType:   g.SubscriptionType,
-			RateMultiplier:     g.RateMultiplier,
-			PeakRateEnabled:    g.PeakRateEnabled,
-			PeakStart:          g.PeakStart,
-			PeakEnd:            g.PeakEnd,
-			PeakRateMultiplier: g.PeakRateMultiplier,
-			IsExclusive:        g.IsExclusive,
-		})
 	}
-	return visible
+	source := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		source = append(source, entry.Name)
+	}
+	allowed := make(map[string]struct{}, len(source))
+	for _, name := range group.ModelAllowlist.FilterForListing(source) {
+		allowed[name] = struct{}{}
+	}
+	filtered := make([]listedGroupModel, 0, len(entries))
+	for _, entry := range entries {
+		if _, ok := allowed[entry.Name]; ok {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
-// toUserSupportedModels 将 service 层支持模型转换为用户 DTO（字段白名单）。
-// 仅保留平台在 allowedPlatforms 中的条目，防止跨平台模型信息泄漏。
-// allowedPlatforms 为 nil 时不做平台过滤（保留全部，供测试或明确无过滤场景使用）。
-func toUserSupportedModels(
-	src []service.SupportedModel,
-	allowedPlatforms map[string]struct{},
-) []userSupportedModel {
-	out := make([]userSupportedModel, 0, len(src))
-	for i := range src {
-		m := src[i]
-		if allowedPlatforms != nil {
-			if _, ok := allowedPlatforms[m.Platform]; !ok {
-				continue
+// buildGroupEntry 把一个分组及其模型组装成用户可见的一条记录：分组概要、所属渠道的
+// 名称，以及每个模型在该分组内的实收定价。
+func (h *AvailableChannelHandler) buildGroupEntry(ctx context.Context, group *service.Group, models []listedGroupModel, acceptLanguage string) userAvailableGroupEntry {
+	entry := userAvailableGroupEntry{
+		Group:           userAvailableGroupFrom(group, acceptLanguage),
+		SupportedModels: make([]userSupportedModel, 0, len(models)),
+	}
+	if channel := h.channelForGroup(ctx, group.ID); channel != nil {
+		entry.Channel = &userAvailableChannelRef{Name: channel.Name, Description: channel.Description}
+	}
+	for _, model := range models {
+		var channelPricing *service.ChannelModelPricing
+		if h.channelService != nil {
+			channelPricing = h.channelService.GetChannelModelPricing(ctx, group.ID, model.Name)
+		}
+		pricing := channelPricing
+		if h.modelPlazaService != nil {
+			// 非具体平台（composite 路由公开 ID）按分组自身平台解析定价。
+			platform := model.Platform
+			if platform == service.PlatformComposite {
+				platform = ""
 			}
+			pricing = h.modelPlazaService.DisplayPricingFor(ctx, group, model.Name, platform, channelPricing).Pricing
 		}
-		out = append(out, userSupportedModel{
-			Name:     m.Name,
-			Platform: m.Platform,
-			Pricing:  toUserPricing(m.Pricing),
+		entry.SupportedModels = append(entry.SupportedModels, userSupportedModel{
+			Name:     model.Name,
+			Platform: model.Platform,
+			Pricing:  toUserPricing(pricing),
 		})
 	}
-	return out
+	return entry
+}
+
+func (h *AvailableChannelHandler) channelForGroup(ctx context.Context, groupID int64) *service.Channel {
+	if h.channelService == nil {
+		return nil
+	}
+	channel, err := h.channelService.GetChannelForGroup(ctx, groupID)
+	if err != nil {
+		// 渠道只是次要信息，读不到不影响模型与定价的展示。
+		return nil
+	}
+	return channel
+}
+
+func userAvailableGroupFrom(group *service.Group, acceptLanguage string) userAvailableGroup {
+	return userAvailableGroup{
+		ID:                 group.ID,
+		Name:               group.I18n.LocalizeName(acceptLanguage, group.Name),
+		Platform:           group.Platform,
+		SubscriptionType:   group.SubscriptionType,
+		RateMultiplier:     group.RateMultiplier,
+		PeakRateEnabled:    group.PeakRateEnabled,
+		PeakStart:          group.PeakStart,
+		PeakEnd:            group.PeakEnd,
+		PeakRateMultiplier: group.PeakRateMultiplier,
+		IsExclusive:        group.IsExclusive,
+	}
 }
 
 // toUserPricingIntervals 将定价区间转换为用户 DTO 白名单形态；nil 入参返回 nil（JSON omitempty 可省略）。

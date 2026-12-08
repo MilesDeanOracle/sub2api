@@ -41,21 +41,24 @@ func TestToLocalizedModelPlazaGroups(t *testing.T) {
 	require.NotContains(t, decoded, "i18n")
 }
 
-func TestLocalizeUserAvailableGroups(t *testing.T) {
-	refs := []service.AvailableGroupRef{
+func TestUserAvailableGroupIsLocalized(t *testing.T) {
+	groups := []service.Group{
 		{ID: 1, Name: "标准", Platform: "anthropic", I18n: service.GroupI18n{"en": {Name: "Standard"}}},
 		{ID: 2, Name: "无译文", Platform: "anthropic"},
 	}
-	allowed := map[int64]struct{}{1: {}, 2: {}}
 
-	english := filterUserVisibleGroups(refs, allowed)
-	localizeUserAvailableGroups(english, "en")
+	english := make([]userAvailableGroup, 0, len(groups))
+	for i := range groups {
+		english = append(english, userAvailableGroupFrom(&groups[i], "en"))
+	}
 	require.Equal(t, "Standard", english[0].Name)
 	require.Equal(t, "无译文", english[1].Name)
 
-	chinese := filterUserVisibleGroups(refs, allowed)
-	localizeUserAvailableGroups(chinese, "zh")
-	require.Equal(t, "标准", chinese[0].Name)
+	chinese := userAvailableGroupFrom(&groups[0], "zh")
+	require.Equal(t, "标准", chinese.Name)
+
+	// service 层对象不被改写
+	require.Equal(t, "标准", groups[0].Name)
 
 	raw, err := json.Marshal(english[0])
 	require.NoError(t, err)

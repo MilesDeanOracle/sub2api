@@ -1,6 +1,6 @@
 /**
  * User Channels API endpoints (non-admin)
- * 用户侧「可用渠道」聚合查询：渠道 + 用户可访问的分组 + 支持模型（含定价）。
+ * 用户侧「可用渠道」聚合查询：用户可访问的分组（一个分组一条）+ 此刻支持的模型（含实收定价）。
  */
 
 import { apiClient } from './client'
@@ -60,26 +60,26 @@ export interface UserSupportedModel {
   pricing: UserSupportedModelPricing | null
 }
 
+/** 分组所属渠道的名称信息，仅作次要展示；分组没有关联启用中的渠道时为 null。 */
+export interface UserAvailableChannelRef {
+  name: string
+  description: string
+}
+
 /**
- * 渠道下单个平台的子视图：用户可访问的分组 + 该平台支持的模型。
- * 后端把一个渠道按平台聚合成 sections，前端可以把渠道名作为 row-group
- * 一次渲染，后面按 sections 顺序用 rowspan 铺开。
+ * 「可用渠道」的一行：一个分组及其此刻支持的模型。
+ * 模型来自分组内可调度账号的白名单（与 /v1/models 同口径）；定价为在该分组内的实收价，
+ * composite 分组按具体平台展开，每个模型带自己的 platform。
  */
-export interface UserChannelPlatformSection {
-  platform: string
-  groups: UserAvailableGroup[]
+export interface UserAvailableGroupEntry {
+  group: UserAvailableGroup
+  channel: UserAvailableChannelRef | null
   supported_models: UserSupportedModel[]
 }
 
-export interface UserAvailableChannel {
-  name: string
-  description: string
-  platforms: UserChannelPlatformSection[]
-}
-
-/** 列出当前用户可见的「可用渠道」（与 /groups/available 保持一致，返回平数组）。 */
-export async function getAvailable(options?: { signal?: AbortSignal }): Promise<UserAvailableChannel[]> {
-  const { data } = await apiClient.get<UserAvailableChannel[]>('/channels/available', {
+/** 列出当前用户可见的「可用渠道」（与 /groups/available 的分组范围一致，返回平数组）。 */
+export async function getAvailable(options?: { signal?: AbortSignal }): Promise<UserAvailableGroupEntry[]> {
+  const { data } = await apiClient.get<UserAvailableGroupEntry[]>('/channels/available', {
     signal: options?.signal
   })
   return data

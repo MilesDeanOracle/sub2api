@@ -804,20 +804,35 @@ export default {
   // Available Channels (user-facing)
   availableChannels: {
     title: 'Available Channels',
-    description: 'Channels you can access, along with their supported models and pricing',
-    searchPlaceholder: 'Search channels or models...',
+    description: 'Browse the models and prices you can use, by group',
     empty: 'No available channels',
-    noModels: 'No models configured',
+    noMatch: 'No groups match the current filters',
+    clearFilters: 'Clear filters',
+    noModels: 'No models available in this group',
     noPricing: 'Pricing not configured',
     exclusive: 'Exclusive',
     public: 'Public',
     exclusiveTooltip: 'Exclusive groups granted to you by an admin',
     publicTooltip: 'Groups open to all users',
+    viaChannel: 'Channel: {name}',
+    filters: {
+      groupPlaceholder: 'All groups',
+      groupLabel: 'Filter by group',
+      groupSearch: 'Search groups',
+      platformPlaceholder: 'All platforms',
+      platformLabel: 'Filter by platform',
+      modelPlaceholder: 'All models',
+      modelLabel: 'Filter by model',
+      modelSearch: 'Search models'
+    },
+    viewMode: {
+      label: 'View mode',
+      table: 'Table',
+      card: 'Cards'
+    },
     columns: {
-      name: 'Channel',
-      description: 'Description',
+      group: 'Group',
       platform: 'Platform',
-      groups: 'Your Accessible Groups',
       supportedModels: 'Supported Models'
     },
     pricing: {

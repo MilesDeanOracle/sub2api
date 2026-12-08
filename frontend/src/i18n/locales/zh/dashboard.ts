@@ -809,20 +809,35 @@ export default {
   // Available Channels (user-facing)
   availableChannels: {
     title: '可用渠道',
-    description: '查看您可访问的渠道与其支持的模型、定价',
-    searchPlaceholder: '搜索渠道或模型...',
+    description: '按分组查看您可使用的模型与价格',
     empty: '暂无可用渠道',
-    noModels: '未配置模型',
+    noMatch: '没有符合筛选条件的分组',
+    clearFilters: '清除筛选',
+    noModels: '该分组暂无可用模型',
     noPricing: '未配置定价',
     exclusive: '专属',
     public: '公开',
     exclusiveTooltip: '管理员授权给你的专属分组',
     publicTooltip: '对所有用户公开的分组',
+    viaChannel: '所属渠道：{name}',
+    filters: {
+      groupPlaceholder: '全部分组',
+      groupLabel: '按分组筛选',
+      groupSearch: '搜索分组',
+      platformPlaceholder: '全部平台',
+      platformLabel: '按平台筛选',
+      modelPlaceholder: '全部模型',
+      modelLabel: '按模型筛选',
+      modelSearch: '搜索模型'
+    },
+    viewMode: {
+      label: '显示方式',
+      table: '表格',
+      card: '卡片'
+    },
     columns: {
-      name: '渠道名',
-      description: '描述',
+      group: '分组',
       platform: '平台',
-      groups: '我可访问的分组',
       supportedModels: '支持模型'
     },
     pricing: {
