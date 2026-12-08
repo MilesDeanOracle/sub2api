@@ -12,6 +12,8 @@ export interface AccountMaintenanceRow {
   platform: string
   type: string
   rate_multiplier: number
+  // Lower is scheduled earlier; edited in place through the account update API.
+  priority: number
   status: string
   schedulable: boolean
   error_message?: string
@@ -47,6 +49,9 @@ export interface AccountMaintenanceQuery {
   search?: string
   platform?: string
   group_id?: number
+  // Status of the account's most recent probe run: 'success' | 'partial' | 'failed'.
+  // Omitted or empty means every account, including those never probed.
+  probe_status?: string
 }
 
 export interface AccountMaintenanceEnqueueSkip {
@@ -118,6 +123,31 @@ export interface AccountMaintenanceOverallReportPage {
   total: number
   page: number
   page_size: number
+}
+
+// Blacklisted accounts, plus every account of a blacklisted group, are hidden
+// from the maintenance table and the overall report.
+export interface AccountMaintenanceBlacklist {
+  group_ids: number[]
+  account_ids: number[]
+}
+
+export interface AccountMaintenanceBlacklistAccount {
+  id: number
+  name: string
+  platform: string
+}
+
+export interface AccountMaintenanceBlacklistGroup {
+  id: number
+  name: string
+  platform?: string
+  accounts: AccountMaintenanceBlacklistAccount[]
+}
+
+export interface AccountMaintenanceBlacklistOptions {
+  groups: AccountMaintenanceBlacklistGroup[]
+  ungrouped_accounts: AccountMaintenanceBlacklistAccount[]
 }
 
 const base = '/admin/account-maintenance'
@@ -192,6 +222,26 @@ export async function deleteFailedModels(
   return data
 }
 
+export async function blacklist(): Promise<AccountMaintenanceBlacklist> {
+  const { data } = await apiClient.get<AccountMaintenanceBlacklist>(`${base}/blacklist`)
+  return data
+}
+
+// Replaces the whole blacklist; both lists must be sent and an empty list clears it.
+export async function updateBlacklist(
+  payload: AccountMaintenanceBlacklist
+): Promise<AccountMaintenanceBlacklist> {
+  const { data } = await apiClient.put<AccountMaintenanceBlacklist>(`${base}/blacklist`, payload)
+  return data
+}
+
+export async function blacklistOptions(): Promise<AccountMaintenanceBlacklistOptions> {
+  const { data } = await apiClient.get<AccountMaintenanceBlacklistOptions>(
+    `${base}/blacklist/options`
+  )
+  return data
+}
+
 export const accountMaintenanceAPI = {
   list,
   overallReport,
@@ -200,7 +250,10 @@ export const accountMaintenanceAPI = {
   models,
   reports,
   report,
-  deleteFailedModels
+  deleteFailedModels,
+  blacklist,
+  updateBlacklist,
+  blacklistOptions
 }
 
 export default accountMaintenanceAPI

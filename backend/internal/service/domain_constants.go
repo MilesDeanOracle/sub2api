@@ -496,6 +496,10 @@ const (
 	// SettingKeyOpsRuntimeLogConfig stores JSON config for runtime log settings.
 	SettingKeyOpsRuntimeLogConfig = "ops_runtime_log_config"
 
+	// SettingKeyAccountMaintenanceBlacklist 运营台账号维护黑名单（JSON 对象 {group_ids, account_ids}，
+	// 全局一份、仅影响账号维护表格与总报告的展示；不进 SystemSettings，由专用接口读写）。
+	SettingKeyAccountMaintenanceBlacklist = "account_maintenance_blacklist"
+
 	// =========================
 	// Channel Monitor (渠道监控)
 	// =========================

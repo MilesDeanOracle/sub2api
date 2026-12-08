@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -32,44 +33,9 @@ func (s *AccountMaintenanceService) processPull(ctx context.Context, job account
 		return
 	}
 
-	account, err := s.accounts.GetAccount(ctx, job.AccountID)
+	pulled, err := s.pullAccountModels(ctx, job.AccountID)
 	if err != nil {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "读取账号失败："+accountMaintenanceErrorMessage(err, "unknown error"))
-		return
-	}
-
-	pullCtx, cancel := context.WithTimeout(ctx, accountMaintenancePullTimeout)
-	defer cancel()
-	models, err := s.modelTester.FetchUpstreamSupportedModels(pullCtx, account)
-	if err != nil {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "拉取上游模型失败："+accountMaintenanceErrorMessage(err, "unknown error"))
-		return
-	}
-	if len(models) == 0 {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "上游未返回模型，账号模型配置未修改")
-		return
-	}
-
-	// Avoid overwriting a concurrent whitelist edit made while the upstream
-	// request was in flight.
-	latest, err := s.accounts.GetAccount(ctx, job.AccountID)
-	if err != nil {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "读取账号失败："+accountMaintenanceErrorMessage(err, "unknown error"))
-		return
-	}
-	originalMapping := accountMaintenanceRawModelMapping(account)
-	if !sameAccountMaintenanceMapping(originalMapping, accountMaintenanceRawModelMapping(latest)) {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "账号模型配置已变更，请重新拉取")
-		return
-	}
-
-	mapping := buildPulledModelMapping(latest.Credentials["model_mapping"], models)
-	if len(mapping) == 0 {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "上游模型列表为空，账号模型配置未修改")
-		return
-	}
-	if err := s.mappingWriter.UpdateModelMapping(ctx, job.AccountID, mapping); err != nil {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, "写入账号模型配置失败："+accountMaintenanceErrorMessage(err, "unknown error"))
+		s.finishFailedRun(ctx, job, AccountMaintenanceKindPull, err.Error())
 		return
 	}
 
@@ -78,13 +44,80 @@ func (s *AccountMaintenanceService) processPull(ctx context.Context, job account
 		AccountID:    job.AccountID,
 		Kind:         AccountMaintenanceKindPull,
 		Status:       AccountMaintenanceStatusSuccess,
-		ModelCount:   len(models),
-		SuccessCount: len(models),
+		ModelCount:   len(pulled.Models),
+		SuccessCount: len(pulled.Models),
 	}
 	if err := s.repo.FinishRun(ctx, run); err != nil {
 		slog.Warn("account maintenance: finish pull run", "account_id", job.AccountID, "run_id", job.RunID, "error", err)
 	}
 	s.pruneRuns(ctx, job.AccountID, AccountMaintenanceKindPull, accountMaintenancePullRunRetention)
+}
+
+// accountMaintenancePulled is what a successful model pull left behind.
+type accountMaintenancePulled struct {
+	// Account was re-read just before the write, so it still carries the whitelist
+	// from before the pull.
+	Account *Account
+	// Models is the upstream model list the pull was based on.
+	Models []string
+	// Mapping is the whitelist that was written.
+	Mapping map[string]string
+}
+
+// account returns the account with the pulled whitelist in place, so probe plans
+// resolve custom mappings the same way the gateway will after the pull.
+func (p *accountMaintenancePulled) account() *Account {
+	account := *p.Account
+	credentials := make(map[string]any, len(account.Credentials)+1)
+	for key, value := range account.Credentials {
+		credentials[key] = value
+	}
+	mapping := make(map[string]any, len(p.Mapping))
+	for model, target := range p.Mapping {
+		mapping[model] = target
+	}
+	credentials["model_mapping"] = mapping
+	account.Credentials = credentials
+	return &account
+}
+
+// pullAccountModels refreshes one account's whitelist from its upstream model list.
+// On any failure it returns an error whose message can be shown to the operator,
+// and the account is left untouched.
+func (s *AccountMaintenanceService) pullAccountModels(ctx context.Context, accountID int64) (*accountMaintenancePulled, error) {
+	account, err := s.accounts.GetAccount(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("读取账号失败：%s", accountMaintenanceErrorMessage(err, "unknown error"))
+	}
+
+	fetchCtx, cancel := context.WithTimeout(ctx, accountMaintenancePullTimeout)
+	models, err := s.modelTester.FetchUpstreamSupportedModels(fetchCtx, account)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("拉取上游模型失败：%s", accountMaintenanceErrorMessage(err, "unknown error"))
+	}
+	if len(models) == 0 {
+		return nil, errors.New("上游未返回模型，账号模型配置未修改")
+	}
+
+	// Avoid overwriting a concurrent whitelist edit made while the upstream
+	// request was in flight.
+	latest, err := s.accounts.GetAccount(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("读取账号失败：%s", accountMaintenanceErrorMessage(err, "unknown error"))
+	}
+	if !sameAccountMaintenanceMapping(accountMaintenanceRawModelMapping(account), accountMaintenanceRawModelMapping(latest)) {
+		return nil, errors.New("账号模型配置在拉取期间已变更，请重试")
+	}
+
+	mapping := buildPulledModelMapping(latest.Credentials["model_mapping"], models)
+	if len(mapping) == 0 {
+		return nil, errors.New("上游模型列表为空，账号模型配置未修改")
+	}
+	if err := s.mappingWriter.UpdateModelMapping(ctx, accountID, mapping); err != nil {
+		return nil, fmt.Errorf("写入账号模型配置失败：%s", accountMaintenanceErrorMessage(err, "unknown error"))
+	}
+	return &accountMaintenancePulled{Account: latest, Models: models, Mapping: mapping}, nil
 }
 
 func (s *AccountMaintenanceService) processProbe(ctx context.Context, job accountMaintenanceJob) {
@@ -99,32 +132,22 @@ func (s *AccountMaintenanceService) processProbe(ctx context.Context, job accoun
 		return
 	}
 
-	account, err := s.accounts.GetAccount(ctx, job.AccountID)
-	if err != nil {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindProbe, "读取账号失败："+accountMaintenanceErrorMessage(err, "unknown error"))
+	// Every probe starts by pulling this one account's models, so it tests the
+	// whitelist as it stands now rather than as it stood at the last pull. Nothing
+	// is probed when that pull fails.
+	pullStartedAt := time.Now()
+	pulled, pullErr := s.pullAccountModels(ctx, job.AccountID)
+	s.recordProbePull(ctx, job.AccountID, pullStartedAt, pulled, pullErr)
+	if pullErr != nil {
+		s.finishFailedRun(ctx, job, AccountMaintenanceKindProbe, pullErr.Error())
 		return
 	}
 
-	rawMapping := accountMaintenanceRawModelMapping(account)
-	models := make([]string, 0, len(rawMapping))
-	for model := range rawMapping {
+	models := make([]string, 0, len(pulled.Mapping))
+	for model := range pulled.Mapping {
 		models = append(models, model)
 	}
-	if len(models) == 0 {
-		fetchCtx, cancel := context.WithTimeout(ctx, accountMaintenancePullTimeout)
-		models, err = s.modelTester.FetchUpstreamSupportedModels(fetchCtx, account)
-		cancel()
-		if err != nil {
-			s.finishFailedRun(ctx, job, AccountMaintenanceKindProbe, "白名单为空且获取上游模型失败："+accountMaintenanceErrorMessage(err, "unknown error"))
-			return
-		}
-	}
-	if len(models) == 0 {
-		s.finishFailedRun(ctx, job, AccountMaintenanceKindProbe, "没有可探测的模型：白名单为空且上游未返回模型")
-		return
-	}
-
-	plans := buildAccountMaintenanceProbePlans(account, models)
+	plans := buildAccountMaintenanceProbePlans(pulled.account(), models)
 	if len(plans) == 0 {
 		s.finishFailedRun(ctx, job, AccountMaintenanceKindProbe, "没有可探测的模型")
 		return
@@ -227,6 +250,31 @@ func (s *AccountMaintenanceService) processProbe(ctx context.Context, job accoun
 				"account_id", job.AccountID, "run_id", job.RunID, "deleted", deleted.DeletedCount)
 		}
 	}
+}
+
+// recordProbePull logs the model pull a probe performed first like any other pull,
+// so the table's 最近拉取 column stays truthful. It is stored as an already-finished
+// run because the probe still holds the account's single active-run slot.
+func (s *AccountMaintenanceService) recordProbePull(ctx context.Context, accountID int64, startedAt time.Time, pulled *accountMaintenancePulled, pullErr error) {
+	finishedAt := time.Now()
+	run := &AccountMaintenanceRun{
+		AccountID:  accountID,
+		Kind:       AccountMaintenanceKindPull,
+		StartedAt:  &startedAt,
+		FinishedAt: &finishedAt,
+	}
+	if pullErr != nil {
+		run.Status = AccountMaintenanceStatusFailed
+		run.ErrorMessage = truncateAccountMaintenanceText(pullErr.Error(), 2000)
+	} else {
+		run.Status = AccountMaintenanceStatusSuccess
+		run.ModelCount = len(pulled.Models)
+		run.SuccessCount = len(pulled.Models)
+	}
+	if err := s.repo.InsertFinishedRun(ctx, run); err != nil {
+		slog.Warn("account maintenance: record probe pull", "account_id", accountID, "error", err)
+	}
+	s.pruneRuns(ctx, accountID, AccountMaintenanceKindPull, accountMaintenancePullRunRetention)
 }
 
 func (s *AccountMaintenanceService) finishFailedRun(ctx context.Context, job accountMaintenanceJob, kind, message string) {

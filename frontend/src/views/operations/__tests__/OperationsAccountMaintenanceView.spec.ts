@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import OperationsAccountMaintenanceView from '../OperationsAccountMaintenanceView.vue'
 import type {
   AccountMaintenanceProbeReportSummary,
@@ -15,7 +16,12 @@ const {
   reports,
   report,
   deleteFailedModels,
+  blacklist,
+  updateBlacklist,
+  blacklistOptions,
   groupsGetAll,
+  accountsUpdate,
+  setSchedulable,
   showError,
   showSuccess,
   showWarning,
@@ -29,7 +35,12 @@ const {
   reports: vi.fn(),
   report: vi.fn(),
   deleteFailedModels: vi.fn(),
+  blacklist: vi.fn(),
+  updateBlacklist: vi.fn(),
+  blacklistOptions: vi.fn(),
   groupsGetAll: vi.fn(),
+  accountsUpdate: vi.fn(),
+  setSchedulable: vi.fn(),
   showError: vi.fn(),
   showSuccess: vi.fn(),
   showWarning: vi.fn(),
@@ -45,10 +56,17 @@ vi.mock('@/api/admin/accountMaintenance', () => ({
     models,
     reports,
     report,
-    deleteFailedModels
+    deleteFailedModels,
+    blacklist,
+    updateBlacklist,
+    blacklistOptions
   }
 }))
-vi.mock('@/api/admin', () => ({ adminAPI: { groups: { getAll: groupsGetAll } } }))
+vi.mock('@/api/admin', () => ({
+  adminAPI: { groups: { getAll: groupsGetAll }, accounts: { setSchedulable } }
+}))
+// The inline priority editor saves through the account API directly.
+vi.mock('@/api/admin/accounts', () => ({ update: accountsUpdate }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError, showSuccess, showWarning, showInfo })
 }))
@@ -63,6 +81,7 @@ const row: AccountMaintenanceRow = {
   platform: 'openai',
   type: 'apikey',
   rate_multiplier: 1.25,
+  priority: 10,
   status: 'active',
   schedulable: true,
   rate_limit_reset_at: null,
@@ -111,17 +130,39 @@ function reportDetail(id: number) {
   }
 }
 
+// A named stub lets a test pick one select by its options and emit a new value.
+const SelectStub = defineComponent({
+  props: {
+    modelValue: { type: [String, Number, Boolean], default: undefined },
+    options: { type: Array, default: () => [] }
+  },
+  emits: ['update:modelValue'],
+  template: '<div />'
+})
+
 function mountView() {
   return mount(OperationsAccountMaintenanceView, {
     global: {
       stubs: {
         teleport: true,
-        Select: { props: ['modelValue'], template: '<div />' },
+        Select: SelectStub,
         SearchInput: { props: ['modelValue'], template: '<input />' },
         Pagination: true
       }
     }
   })
+}
+
+function selectByOptionValue(wrapper: ReturnType<typeof mountView>, value: string | number) {
+  const select = wrapper
+    .findAllComponents(SelectStub)
+    .find(component => component.props('options').some((option: { value: unknown }) => option.value === value))
+  expect(select, `no select offers the option ${value}`).toBeTruthy()
+  return select!
+}
+
+function submitFilters(wrapper: ReturnType<typeof mountView>) {
+  return wrapper.get('form').trigger('submit')
 }
 
 beforeEach(() => {
@@ -150,6 +191,14 @@ beforeEach(() => {
   })
   pull.mockResolvedValue({ queued: 1, skipped: [] })
   probe.mockResolvedValue({ queued: 1, skipped: [] })
+  blacklist.mockResolvedValue({ group_ids: [], account_ids: [] })
+  accountsUpdate.mockResolvedValue({ ...row })
+  setSchedulable.mockResolvedValue({ ...row })
+  updateBlacklist.mockResolvedValue({ group_ids: [], account_ids: [] })
+  blacklistOptions.mockResolvedValue({
+    groups: [{ id: 7, name: 'Group A', accounts: [{ id: 1, name: 'Account A', platform: 'openai' }] }],
+    ungrouped_accounts: []
+  })
 })
 
 describe('Operations account maintenance', () => {
@@ -412,6 +461,299 @@ describe('Operations account maintenance', () => {
       expect(
         wrapper.get('[data-testid="account-maintenance-report"]').attributes('disabled')
       ).toBeDefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('hides the blacklist badge when nothing is blacklisted', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const entry = wrapper.get('[data-testid="account-maintenance-blacklist"]')
+      expect(entry.text()).toBe('operationsConsole.accountMaintenanceBlacklist')
+      expect(entry.attributes('title')).toBeUndefined()
+      expect(wrapper.find('[data-testid="account-maintenance-blacklist-count"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="account-maintenance-blacklist-list"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows how many blacklist entries are saved', async () => {
+    blacklist.mockResolvedValue({ group_ids: [7, 8], account_ids: [1] })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(wrapper.get('[data-testid="account-maintenance-blacklist-count"]').text()).toBe('3')
+      expect(wrapper.get('[data-testid="account-maintenance-blacklist"]').attributes('title')).toBe(
+        'operationsConsole.accountMaintenanceBlacklistCount'
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('opens the blacklist dialog with the selectable groups and accounts', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await wrapper.get('[data-testid="account-maintenance-blacklist"]').trigger('click')
+      await flushPromises()
+
+      expect(blacklistOptions).toHaveBeenCalledTimes(1)
+      const dialog = wrapper.get('[data-testid="account-maintenance-blacklist-list"]')
+      expect(dialog.text()).toContain('Group A')
+      expect(dialog.text()).toContain('Account A')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('saves the blacklist, closes the dialog and reloads the first page', async () => {
+    updateBlacklist.mockResolvedValue({ group_ids: [7], account_ids: [] })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const loadsBefore = list.mock.calls.length
+      await wrapper.get('[data-testid="account-maintenance-blacklist"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid="account-maintenance-blacklist-group"]').setValue(true)
+      await wrapper.get('[data-testid="account-maintenance-blacklist-save"]').trigger('click')
+      await flushPromises()
+
+      expect(updateBlacklist).toHaveBeenCalledWith({ group_ids: [7], account_ids: [] })
+      expect(showSuccess).toHaveBeenCalledWith('operationsConsole.accountMaintenanceBlacklistSaved')
+      expect(list.mock.calls.length).toBe(loadsBefore + 1)
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
+      expect(wrapper.find('[data-testid="account-maintenance-blacklist-list"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="account-maintenance-blacklist-count"]').text()).toBe('1')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps the dialog open when saving the blacklist fails', async () => {
+    updateBlacklist.mockRejectedValue(new Error('save failed'))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await wrapper.get('[data-testid="account-maintenance-blacklist"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid="account-maintenance-blacklist-save"]').trigger('click')
+      await flushPromises()
+
+      expect(showError).toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="account-maintenance-blacklist-list"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('still renders the table when the blacklist cannot be loaded', async () => {
+    blacklist.mockRejectedValue(new Error('offline'))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid="account-maintenance-row"]')).toHaveLength(1)
+      expect(wrapper.find('[data-testid="account-maintenance-blacklist-count"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('offers normal, partially abnormal and error as probe result filters', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      // Nothing selected yet: every account is listed, including the never-probed ones.
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ probe_status: '' }))
+      expect(
+        wrapper.get('[data-testid="account-maintenance-filter-probe-status"]').text()
+      ).toContain('operationsConsole.accountMaintenanceProbeResult')
+
+      expect(selectByOptionValue(wrapper, 'failed').props('options')).toEqual([
+        { value: '', label: 'operationsConsole.accountMaintenanceProbeResultAll' },
+        { value: 'success', label: 'operationsConsole.accountMaintenanceProbeResultNormal' },
+        { value: 'partial', label: 'operationsConsole.accountMaintenanceProbeResultPartial' },
+        { value: 'failed', label: 'operationsConsole.accountMaintenanceProbeResultError' }
+      ])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('sends probe_status with the list query and the overall report', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+
+      selectByOptionValue(wrapper, 'failed').vm.$emit('update:modelValue', 'failed')
+      await submitFilters(wrapper)
+      await flushPromises()
+
+      // Querying starts again from the first page, like the other filters.
+      expect(list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, page_size: 20, search: '', platform: '', group_id: 0, probe_status: 'failed' })
+      )
+
+      // The overall report follows whatever the table is filtered by.
+      await wrapper.get('[data-testid="account-maintenance-overall-report"]').trigger('click')
+      await flushPromises()
+      expect(overallReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, page_size: 10, probe_status: 'failed' })
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps the probe result filter out of the request until the query is submitted', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+
+      selectByOptionValue(wrapper, 'partial').vm.$emit('update:modelValue', 'partial')
+      await flushPromises()
+
+      // Picking an option alone changes nothing; the list still shows the old result.
+      expect(list.mock.calls.at(-1)?.[0]).toMatchObject({ probe_status: '' })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('clears the probe result filter on reset', async () => {
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      selectByOptionValue(wrapper, 'failed').vm.$emit('update:modelValue', 'failed')
+      await submitFilters(wrapper)
+      await flushPromises()
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ probe_status: 'failed' }))
+
+      const resetButton = wrapper
+        .findAll('button')
+        .find(button => button.text() === 'operationsConsole.accountMaintenanceReset')
+      expect(resetButton).toBeTruthy()
+      await resetButton!.trigger('click')
+      await flushPromises()
+
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ probe_status: '' }))
+      expect(selectByOptionValue(wrapper, 'failed').props('modelValue')).toBe('')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows each account priority and saves an inline edit', async () => {
+    // Like the real backend, the list reports whatever was last saved.
+    let saved: AccountMaintenanceRow = { ...row }
+    list.mockImplementation(() =>
+      Promise.resolve({ items: [{ ...saved }], total: 1, page: 1, page_size: 20 })
+    )
+    accountsUpdate.mockImplementation(async (_id: number, updates: { priority: number }) => {
+      saved = { ...saved, ...updates }
+      return { ...saved }
+    })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const cell = wrapper.get('[data-testid="account-priority-cell"]')
+      expect(cell.get('[data-testid="account-priority-value"]').text()).toBe('10')
+      expect(wrapper.text()).toContain('operationsConsole.accountMaintenancePriority')
+
+      await cell.get('[data-testid="account-priority-value"]').trigger('click')
+      await cell.get('[data-testid="account-priority-input"]').setValue('42')
+      await cell.get('[data-testid="account-priority-input"]').trigger('keydown.enter')
+      await flushPromises()
+
+      expect(accountsUpdate).toHaveBeenCalledWith(1, { priority: 42 })
+      expect(cell.get('[data-testid="account-priority-value"]').text()).toBe('42')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('reports a failed priority save and keeps the previous value', async () => {
+    accountsUpdate.mockRejectedValue(new Error('save failed'))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const cell = wrapper.get('[data-testid="account-priority-cell"]')
+      await cell.get('[data-testid="account-priority-value"]').trigger('click')
+      await cell.get('[data-testid="account-priority-input"]').setValue('42')
+      await cell.get('[data-testid="account-priority-input"]').trigger('keydown.enter')
+      await flushPromises()
+
+      expect(showError).toHaveBeenCalledTimes(1)
+      expect(cell.get('[data-testid="account-priority-value"]').text()).toBe('10')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('pauses scheduling from the row and ignores clicks while saving', async () => {
+    let saved: AccountMaintenanceRow = { ...row }
+    list.mockImplementation(() =>
+      Promise.resolve({ items: [{ ...saved }], total: 1, page: 1, page_size: 20 })
+    )
+    let finishSave!: (value: { schedulable: boolean }) => void
+    setSchedulable.mockImplementation(
+      () => new Promise<{ schedulable: boolean }>(resolve => { finishSave = resolve })
+    )
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const loadsBefore = list.mock.calls.length
+      const toggle = wrapper.get('[data-testid="account-maintenance-schedulable"]')
+      const stateText = () =>
+        wrapper.get('[data-testid="account-maintenance-scheduling-state"]').text()
+      expect(toggle.attributes('aria-checked')).toBe('true')
+      expect(stateText()).toBe('operationsConsole.accountMaintenanceStatus.schedulable')
+      expect(toggle.attributes('title')).toBe('operationsConsole.accountMaintenancePauseScheduling')
+
+      // The switch follows the click at once; further clicks wait for the save.
+      await toggle.trigger('click')
+      await flushPromises()
+      expect(setSchedulable).toHaveBeenCalledTimes(1)
+      expect(setSchedulable).toHaveBeenCalledWith(1, false)
+      expect(toggle.attributes('aria-checked')).toBe('false')
+      expect(stateText()).toBe('operationsConsole.accountMaintenanceStatus.paused')
+      expect(toggle.attributes('disabled')).toBeDefined()
+      await toggle.trigger('click')
+      expect(setSchedulable).toHaveBeenCalledTimes(1)
+
+      saved = { ...saved, schedulable: false }
+      finishSave({ schedulable: false })
+      await flushPromises()
+      expect(toggle.attributes('disabled')).toBeUndefined()
+      expect(toggle.attributes('aria-checked')).toBe('false')
+      expect(toggle.attributes('title')).toBe('operationsConsole.accountMaintenanceResumeScheduling')
+      // The row is re-read after saving so no older response can undo the change.
+      expect(list).toHaveBeenCalledTimes(loadsBefore + 1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('puts the switch back when pausing scheduling fails', async () => {
+    setSchedulable.mockRejectedValue(new Error('offline'))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const loadsBefore = list.mock.calls.length
+      const toggle = wrapper.get('[data-testid="account-maintenance-schedulable"]')
+      await toggle.trigger('click')
+      await flushPromises()
+
+      expect(showError).toHaveBeenCalledTimes(1)
+      expect(toggle.attributes('aria-checked')).toBe('true')
+      expect(
+        wrapper.get('[data-testid="account-maintenance-scheduling-state"]').text()
+      ).toBe('operationsConsole.accountMaintenanceStatus.schedulable')
+      expect(toggle.attributes('disabled')).toBeUndefined()
+      expect(list).toHaveBeenCalledTimes(loadsBefore)
     } finally {
       wrapper.unmount()
     }

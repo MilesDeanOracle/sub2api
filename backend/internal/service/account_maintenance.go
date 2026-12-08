@@ -27,6 +27,9 @@ const (
 	accountMaintenancePullWorkers          = 2
 	accountMaintenancePullTimeout          = 2 * time.Minute
 	accountMaintenanceProbeModelTimeout    = 60 * time.Second
+	// The blacklist becomes NOT IN parameters of the table query, so its size is bounded.
+	accountMaintenanceBlacklistMaxGroups   = 2000
+	accountMaintenanceBlacklistMaxAccounts = 5000
 )
 
 var (
@@ -41,6 +44,8 @@ var (
 	// ErrAccountMaintenanceWhitelistEmpty blocks a delete that would remove every
 	// whitelist entry: an empty model_mapping means "allow all models".
 	ErrAccountMaintenanceWhitelistEmpty = errors.New("删除后模型白名单将为空；空白名单会允许所有模型，已取消操作")
+	// ErrAccountMaintenanceBlacklistTooLarge means a blacklist exceeds the per-list cap.
+	ErrAccountMaintenanceBlacklistTooLarge = errors.New("account maintenance blacklist is too large")
 )
 
 // AccountMaintenanceModelResult is one model probe result stored in results JSONB.
@@ -83,6 +88,7 @@ type AccountMaintenanceRow struct {
 	Platform                string                    `json:"platform"`
 	Type                    string                    `json:"type"`
 	RateMultiplier          float64                   `json:"rate_multiplier"`
+	Priority                int                       `json:"priority"`
 	Status                  string                    `json:"status"`
 	Schedulable             bool                      `json:"schedulable"`
 	ErrorMessage            string                    `json:"error_message,omitempty"`
@@ -120,6 +126,9 @@ type AccountMaintenanceListParams struct {
 	Search   string
 	Platform string
 	GroupID  int64
+	// ProbeStatus keeps only the accounts whose most recent probe run ended with this
+	// status. Empty means every account.
+	ProbeStatus string
 }
 
 // AccountMaintenanceEnqueueSkip explains why one account was not queued.
@@ -200,10 +209,17 @@ type AccountMaintenanceRepository interface {
 	MarkRunRunning(ctx context.Context, runID int64) (bool, error)
 	UpdateRunProgress(ctx context.Context, runID int64, modelCount, successCount, failureCount, skippedCount int) error
 	FinishRun(ctx context.Context, run *AccountMaintenanceRun) error
+	// InsertFinishedRun records a run that has already ended, written with its final
+	// status so it never takes the account's single active-run slot. Used for the
+	// model pull a probe performs first, while that probe is still the active run.
+	InsertFinishedRun(ctx context.Context, run *AccountMaintenanceRun) error
 	FailQueuedRun(ctx context.Context, runID int64, errorMessage string) error
 	MarkInterruptedRuns(ctx context.Context) error
 	LatestRunsForAccounts(ctx context.Context, accountIDs []int64) (map[int64]map[string]*AccountMaintenanceRun, error)
 	LatestCompletedProbeRunsForAccounts(ctx context.Context, accountIDs []int64) (map[int64]*AccountMaintenanceRun, error)
+	// AccountIDsByLatestProbeStatus returns the accounts whose most recent probe run
+	// ended with the given status, judged like LatestRunsForAccounts.
+	AccountIDsByLatestProbeStatus(ctx context.Context, status string) ([]int64, error)
 	ProbeReportCounts(ctx context.Context, accountIDs []int64) (map[int64]int, error)
 	ListCompletedProbeRuns(ctx context.Context, accountID int64, limit int) ([]*AccountMaintenanceRun, error)
 	GetRun(ctx context.Context, runID int64) (*AccountMaintenanceRun, error)
@@ -213,7 +229,17 @@ type AccountMaintenanceRepository interface {
 // AccountMaintenanceAccountReader is the narrow account read port.
 type AccountMaintenanceAccountReader interface {
 	GetAccount(ctx context.Context, id int64) (*Account, error)
-	ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode, sortBy, sortOrder string) ([]Account, int64, error)
+	// ListAccountsForMaintenance returns one page of accounts sorted by name, limited to
+	// onlyAccountIDs and leaving out the blacklisted accounts and groups.
+	ListAccountsForMaintenance(ctx context.Context, params AccountMaintenanceListParams, onlyAccountIDs []int64, blacklist AccountMaintenanceBlacklist) ([]Account, int64, error)
+	// BlacklistOptions returns every group with its member accounts plus the ungrouped accounts.
+	BlacklistOptions(ctx context.Context) (*AccountMaintenanceBlacklistOptions, error)
+}
+
+// AccountMaintenanceSettingStore is the narrow key-value port for the saved blacklist.
+type AccountMaintenanceSettingStore interface {
+	GetValue(ctx context.Context, key string) (string, error)
+	Set(ctx context.Context, key, value string) error
 }
 
 // AccountMaintenanceModelMappingWriter updates only credentials.model_mapping.
@@ -239,6 +265,7 @@ type AccountMaintenanceService struct {
 	accounts      AccountMaintenanceAccountReader
 	mappingWriter AccountMaintenanceModelMappingWriter
 	modelTester   AccountModelTester
+	settings      AccountMaintenanceSettingStore
 
 	pullQueue  chan accountMaintenanceJob
 	probeQueue chan accountMaintenanceJob
@@ -254,12 +281,14 @@ func NewAccountMaintenanceService(
 	accounts AccountMaintenanceAccountReader,
 	mappingWriter AccountMaintenanceModelMappingWriter,
 	modelTester AccountModelTester,
+	settings AccountMaintenanceSettingStore,
 ) *AccountMaintenanceService {
 	return &AccountMaintenanceService{
 		repo:          repo,
 		accounts:      accounts,
 		mappingWriter: mappingWriter,
 		modelTester:   modelTester,
+		settings:      settings,
 		pullQueue:     make(chan accountMaintenanceJob, accountMaintenanceQueueSize),
 		probeQueue:    make(chan accountMaintenanceJob, accountMaintenanceQueueSize),
 	}
@@ -288,7 +317,14 @@ func (s *AccountMaintenanceService) List(ctx context.Context, params AccountMain
 	if len(search) > 100 {
 		search = search[:100]
 	}
-	accounts, total, err := s.accounts.ListAccounts(ctx, page, pageSize, strings.TrimSpace(params.Platform), "", "", search, params.GroupID, "", "name", "asc")
+	accounts, total, err := s.listAccounts(ctx, AccountMaintenanceListParams{
+		Page:        page,
+		PageSize:    pageSize,
+		Search:      search,
+		Platform:    strings.TrimSpace(params.Platform),
+		GroupID:     params.GroupID,
+		ProbeStatus: params.ProbeStatus,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +382,14 @@ func (s *AccountMaintenanceService) OverallReport(ctx context.Context, params Ac
 		search = search[:100]
 	}
 
-	accounts, total, err := s.accounts.ListAccounts(ctx, page, pageSize, strings.TrimSpace(params.Platform), "", "", search, params.GroupID, "", "name", "asc")
+	accounts, total, err := s.listAccounts(ctx, AccountMaintenanceListParams{
+		Page:        page,
+		PageSize:    pageSize,
+		Search:      search,
+		Platform:    strings.TrimSpace(params.Platform),
+		GroupID:     params.GroupID,
+		ProbeStatus: params.ProbeStatus,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +423,27 @@ func (s *AccountMaintenanceService) OverallReport(ctx context.Context, params Ac
 		pageResult.Items = append(pageResult.Items, item)
 	}
 	return pageResult, nil
+}
+
+// listAccounts returns one page of accounts for the table, leaving out the saved blacklist.
+func (s *AccountMaintenanceService) listAccounts(ctx context.Context, params AccountMaintenanceListParams) ([]Account, int64, error) {
+	blacklist, err := s.GetBlacklist(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	// The probe result filter is resolved first, so the table and the filter judge
+	// "most recent probe" by the same query.
+	var onlyAccountIDs []int64
+	if probeStatus := strings.TrimSpace(params.ProbeStatus); probeStatus != "" {
+		onlyAccountIDs, err = s.repo.AccountIDsByLatestProbeStatus(ctx, probeStatus)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(onlyAccountIDs) == 0 {
+			return []Account{}, 0, nil
+		}
+	}
+	return s.accounts.ListAccountsForMaintenance(ctx, params, onlyAccountIDs, *blacklist)
 }
 
 // EnqueuePull queues pull jobs for the given accounts.
@@ -680,6 +744,7 @@ func buildAccountMaintenanceRow(account *Account, runs map[string]*AccountMainte
 		Platform:                account.Platform,
 		Type:                    account.Type,
 		RateMultiplier:          rateMultiplier,
+		Priority:                account.Priority,
 		Status:                  account.Status,
 		Schedulable:             account.Schedulable,
 		ErrorMessage:            account.ErrorMessage,

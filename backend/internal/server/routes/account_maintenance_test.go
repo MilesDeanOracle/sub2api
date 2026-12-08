@@ -24,9 +24,20 @@ func TestAccountMaintenanceRejectsRestrictedAdminKeys(t *testing.T) {
 		AccountMaintenance: &adminhandler.AccountMaintenanceHandler{},
 	}})
 
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/account-maintenance", nil))
-	require.Equal(t, http.StatusForbidden, w.Code)
+	// The blacklist routes sit behind the same guard as the rest of the feature.
+	for _, target := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/admin/account-maintenance"},
+		{http.MethodGet, "/api/v1/admin/account-maintenance/blacklist"},
+		{http.MethodPut, "/api/v1/admin/account-maintenance/blacklist"},
+		{http.MethodGet, "/api/v1/admin/account-maintenance/blacklist/options"},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(target.method, target.path, nil))
+		require.Equal(t, http.StatusForbidden, w.Code, target.path)
+	}
 }
 
 func TestRegisterAccountMaintenanceRoutesWithNilHandler(t *testing.T) {
@@ -57,6 +68,9 @@ func TestRegisterAccountMaintenanceRoutes(t *testing.T) {
 	for _, path := range []string{
 		"GET /api/v1/admin/account-maintenance",
 		"GET /api/v1/admin/account-maintenance/overall-report",
+		"GET /api/v1/admin/account-maintenance/blacklist",
+		"PUT /api/v1/admin/account-maintenance/blacklist",
+		"GET /api/v1/admin/account-maintenance/blacklist/options",
 		"POST /api/v1/admin/account-maintenance/pull",
 		"POST /api/v1/admin/account-maintenance/probe",
 		"GET /api/v1/admin/account-maintenance/:id/models",

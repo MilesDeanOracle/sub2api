@@ -930,6 +930,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(AccountModelTester), new(*AccountTestService)),
 	NewAccountMaintenanceAccountReader,
 	NewAccountMaintenanceModelMappingWriter,
+	NewAccountMaintenanceSettingStore,
 	NewAccountMaintenanceService,
 	ProvideUpstreamBillingProbeService,
 	ProvideOllamaCloudUsageService,

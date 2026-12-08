@@ -11,10 +11,12 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1188,13 +1190,136 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode)
+	accounts, total, err := r.listAccountQueryPage(ctx, q, params)
+	if err != nil {
+		return nil, nil, err
+	}
+	return accounts, paginationResultFromTotal(total, params), nil
+}
+
+// ListForMaintenance returns one page for the operations-console account maintenance
+// table: the admin list filters, limited to onlyAccountIDs when given, minus the
+// excluded accounts and every account bound to one of the excluded groups.
+func (r *accountRepository) ListForMaintenance(ctx context.Context, params pagination.PaginationParams, platform, search string, groupID int64, onlyAccountIDs, excludeAccountIDs, excludeGroupIDs []int64) ([]service.Account, int64, error) {
+	if onlyAccountIDs != nil && len(onlyAccountIDs) == 0 {
+		return []service.Account{}, 0, nil
+	}
+	q := r.accountListFilteredQuery(platform, "", "", search, groupID, "")
+	if len(onlyAccountIDs) > 0 {
+		q = q.Where(dbaccount.IDIn(onlyAccountIDs...))
+	}
+	if excludeAccountIDs = uniquePositiveInt64s(excludeAccountIDs); len(excludeAccountIDs) > 0 {
+		q = q.Where(dbaccount.IDNotIn(excludeAccountIDs...))
+	}
+	if excludeGroupIDs = uniquePositiveInt64s(excludeGroupIDs); len(excludeGroupIDs) > 0 {
+		q = q.Where(dbaccount.Not(dbaccount.HasAccountGroupsWith(dbaccountgroup.GroupIDIn(excludeGroupIDs...))))
+	}
+	return r.listAccountQueryPage(ctx, q, params)
+}
+
+// ListMaintenanceBlacklistOptions returns each group with its member accounts,
+// plus the accounts that belong to no group. Only id/name/platform are loaded.
+func (r *accountRepository) ListMaintenanceBlacklistOptions(ctx context.Context) (*service.AccountMaintenanceBlacklistOptions, error) {
+	entries, err := r.client.AccountGroup.Query().
+		Where(dbaccountgroup.HasGroupWith(dbgroup.DeletedAtIsNil())).
+		WithAccount(func(q *dbent.AccountQuery) {
+			q.Select(dbaccount.FieldID, dbaccount.FieldName, dbaccount.FieldPlatform)
+		}).
+		WithGroup(func(q *dbent.GroupQuery) {
+			q.Select(dbgroup.FieldID, dbgroup.FieldName, dbgroup.FieldPlatform)
+		}).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	options := &service.AccountMaintenanceBlacklistOptions{
+		Groups:            make([]service.AccountMaintenanceBlacklistGroup, 0),
+		UngroupedAccounts: make([]service.AccountMaintenanceBlacklistAccount, 0),
+	}
+	positions := make(map[int64]int)
+	for _, entry := range entries {
+		group := entry.Edges.Group
+		if group == nil {
+			continue
+		}
+		position, ok := positions[group.ID]
+		if !ok {
+			position = len(options.Groups)
+			positions[group.ID] = position
+			options.Groups = append(options.Groups, service.AccountMaintenanceBlacklistGroup{
+				ID:       group.ID,
+				Name:     group.Name,
+				Platform: group.Platform,
+				Accounts: make([]service.AccountMaintenanceBlacklistAccount, 0),
+			})
+		}
+		// Soft-deleted accounts are left out by the eager load and keep the group empty.
+		if account := entry.Edges.Account; account != nil {
+			options.Groups[position].Accounts = append(options.Groups[position].Accounts, service.AccountMaintenanceBlacklistAccount{
+				ID:       account.ID,
+				Name:     account.Name,
+				Platform: account.Platform,
+			})
+		}
+	}
+
+	// Groups without any binding stay selectable, so a blacklisted group keeps
+	// hiding accounts that are added to it later.
+	emptyGroups, err := r.client.Group.Query().
+		Where(dbgroup.DeletedAtIsNil(), dbgroup.Not(dbgroup.HasAccounts())).
+		Select(dbgroup.FieldID, dbgroup.FieldName, dbgroup.FieldPlatform).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range emptyGroups {
+		options.Groups = append(options.Groups, service.AccountMaintenanceBlacklistGroup{
+			ID:       group.ID,
+			Name:     group.Name,
+			Platform: group.Platform,
+			Accounts: make([]service.AccountMaintenanceBlacklistAccount, 0),
+		})
+	}
+	for _, group := range options.Groups {
+		slices.SortFunc(group.Accounts, compareAccountMaintenanceBlacklistAccounts)
+	}
+	slices.SortFunc(options.Groups, func(a, b service.AccountMaintenanceBlacklistGroup) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+
+	ungrouped, err := r.client.Account.Query().
+		Where(dbaccount.Not(dbaccount.HasAccountGroups())).
+		Select(dbaccount.FieldID, dbaccount.FieldName, dbaccount.FieldPlatform).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, account := range ungrouped {
+		options.UngroupedAccounts = append(options.UngroupedAccounts, service.AccountMaintenanceBlacklistAccount{
+			ID:       account.ID,
+			Name:     account.Name,
+			Platform: account.Platform,
+		})
+	}
+	slices.SortFunc(options.UngroupedAccounts, compareAccountMaintenanceBlacklistAccounts)
+	return options, nil
+}
+
+// compareAccountMaintenanceBlacklistAccounts orders blacklist dialog accounts by name, then ID.
+func compareAccountMaintenanceBlacklistAccounts(a, b service.AccountMaintenanceBlacklistAccount) int {
+	return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+}
+
+// listAccountQueryPage counts q and returns one ordered page of it as service accounts.
+func (r *accountRepository) listAccountQueryPage(ctx context.Context, q *dbent.AccountQuery, params pagination.PaginationParams) ([]service.Account, int64, error) {
 	// Clone before Count so interceptor-appended predicates (SoftDeleteMixin's
 	// deleted_at IS NULL) don't accumulate on the shared builder and pollute the
 	// subsequent list query. Same pattern used in group_repo/promo_code_repo/user_repo
 	// (P1-03 audit fix, commit 2588fa6a).
 	total, err := q.Clone().Count(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, err
 	}
 
 	accountsQuery := q.
@@ -1206,14 +1331,14 @@ func (r *accountRepository) ListWithFilters(ctx context.Context, params paginati
 
 	accounts, err := accountsQuery.All(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, err
 	}
 
 	outAccounts, err := r.accountsToService(ctx, accounts)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, err
 	}
-	return outAccounts, paginationResultFromTotal(int64(total), params), nil
+	return outAccounts, int64(total), nil
 }
 
 func (r *accountRepository) ListAllWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, error) {

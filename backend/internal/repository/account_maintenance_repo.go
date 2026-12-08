@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -203,6 +204,94 @@ func (r *accountMaintenanceRepository) LatestCompletedProbeRunsForAccounts(ctx c
 		out[run.AccountID] = run
 	}
 	return out, rows.Err()
+}
+
+// InsertFinishedRun records a run that has already ended, such as the model pull a
+// probe performs first. It is written with its final status, so it never takes the
+// account's single active-run slot.
+func (r *accountMaintenanceRepository) InsertFinishedRun(ctx context.Context, run *service.AccountMaintenanceRun) error {
+	if r == nil || r.db == nil {
+		return errors.New("account maintenance repository is not configured")
+	}
+	return accountMaintenanceInsertFinishedRun(ctx, r.db, run)
+}
+
+// accountMaintenanceInsertFinishedRun is split out so tests can run it on an ent
+// transaction, which offers the same ExecContext surface as *sql.DB.
+func accountMaintenanceInsertFinishedRun(ctx context.Context, db sqlExecutor, run *service.AccountMaintenanceRun) error {
+	if run == nil || run.AccountID <= 0 {
+		return errors.New("invalid account maintenance run")
+	}
+	switch run.Status {
+	case service.AccountMaintenanceStatusSuccess, service.AccountMaintenanceStatusPartial, service.AccountMaintenanceStatusFailed:
+	default:
+		return fmt.Errorf("account maintenance run status %q is not finished", run.Status)
+	}
+	results := "[]"
+	if len(run.Results) > 0 {
+		payload, err := json.Marshal(run.Results)
+		if err != nil {
+			return err
+		}
+		results = string(payload)
+	}
+	var startedAt, finishedAt any
+	if run.StartedAt != nil {
+		startedAt = *run.StartedAt
+	}
+	if run.FinishedAt != nil {
+		finishedAt = *run.FinishedAt
+	}
+	createdAt := run.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO account_maintenance_runs
+			(account_id, kind, status, model_count, success_count, failure_count, skipped_count,
+			 error_message, results, started_at, finished_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, NOW())
+	`, run.AccountID, run.Kind, run.Status, run.ModelCount, run.SuccessCount, run.FailureCount,
+		run.SkippedCount, run.ErrorMessage, results, startedAt, finishedAt, createdAt)
+	return err
+}
+
+// AccountIDsByLatestProbeStatus returns the accounts whose most recent probe run
+// ended with the given status. "Most recent" is ordered exactly like
+// LatestRunsForAccounts, so the filter and the table's probe column always agree.
+func (r *accountMaintenanceRepository) AccountIDsByLatestProbeStatus(ctx context.Context, status string) ([]int64, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("account maintenance repository is not configured")
+	}
+	return accountMaintenanceLatestProbeStatusIDs(ctx, r.db, status)
+}
+
+// accountMaintenanceLatestProbeStatusIDs is split out so tests can run it on an
+// ent transaction, which offers the same ExecContext/QueryContext surface as *sql.DB.
+func accountMaintenanceLatestProbeStatusIDs(ctx context.Context, db sqlExecutor, status string) ([]int64, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT account_id FROM (
+			SELECT DISTINCT ON (account_id) account_id, status
+			FROM account_maintenance_runs
+			WHERE kind = $1
+			ORDER BY account_id, created_at DESC, id DESC
+		) latest
+		WHERE status = $2
+	`, service.AccountMaintenanceKindProbe, status)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (r *accountMaintenanceRepository) ProbeReportCounts(ctx context.Context, accountIDs []int64) (map[int64]int, error) {

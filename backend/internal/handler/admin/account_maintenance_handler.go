@@ -38,12 +38,17 @@ func (h *AccountMaintenanceHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	probeStatus, ok := parseAccountMaintenanceProbeStatus(c)
+	if !ok {
+		return
+	}
 	result, err := h.svc.List(c.Request.Context(), service.AccountMaintenanceListParams{
-		Page:     page,
-		PageSize: pageSize,
-		Search:   strings.TrimSpace(c.Query("search")),
-		Platform: strings.TrimSpace(c.Query("platform")),
-		GroupID:  groupID,
+		Page:        page,
+		PageSize:    pageSize,
+		Search:      strings.TrimSpace(c.Query("search")),
+		Platform:    strings.TrimSpace(c.Query("platform")),
+		GroupID:     groupID,
+		ProbeStatus: probeStatus,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -59,12 +64,17 @@ func (h *AccountMaintenanceHandler) OverallReport(c *gin.Context) {
 	if !ok {
 		return
 	}
+	probeStatus, ok := parseAccountMaintenanceProbeStatus(c)
+	if !ok {
+		return
+	}
 	result, err := h.svc.OverallReport(c.Request.Context(), service.AccountMaintenanceListParams{
-		Page:     page,
-		PageSize: pageSize,
-		Search:   strings.TrimSpace(c.Query("search")),
-		Platform: strings.TrimSpace(c.Query("platform")),
-		GroupID:  groupID,
+		Page:        page,
+		PageSize:    pageSize,
+		Search:      strings.TrimSpace(c.Query("search")),
+		Platform:    strings.TrimSpace(c.Query("platform")),
+		GroupID:     groupID,
+		ProbeStatus: probeStatus,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -182,6 +192,55 @@ func (h *AccountMaintenanceHandler) DeleteFailedModels(c *gin.Context) {
 	response.Success(c, result)
 }
 
+// GetBlacklist GET /admin/account-maintenance/blacklist
+func (h *AccountMaintenanceHandler) GetBlacklist(c *gin.Context) {
+	blacklist, err := h.svc.GetBlacklist(c.Request.Context())
+	if err != nil {
+		respondAccountMaintenanceError(c, err)
+		return
+	}
+	response.Success(c, blacklist)
+}
+
+// accountMaintenanceBlacklistRequest replaces the whole blacklist. Both lists must
+// be submitted; an empty array clears that part of the blacklist.
+type accountMaintenanceBlacklistRequest struct {
+	GroupIDs   *[]int64 `json:"group_ids"`
+	AccountIDs *[]int64 `json:"account_ids"`
+}
+
+// UpdateBlacklist PUT /admin/account-maintenance/blacklist
+func (h *AccountMaintenanceHandler) UpdateBlacklist(c *gin.Context) {
+	var req accountMaintenanceBlacklistRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if req.GroupIDs == nil || req.AccountIDs == nil {
+		response.BadRequest(c, "group_ids and account_ids are required")
+		return
+	}
+	blacklist, err := h.svc.SetBlacklist(c.Request.Context(), service.AccountMaintenanceBlacklist{
+		GroupIDs:   *req.GroupIDs,
+		AccountIDs: *req.AccountIDs,
+	})
+	if err != nil {
+		respondAccountMaintenanceError(c, err)
+		return
+	}
+	response.Success(c, blacklist)
+}
+
+// BlacklistOptions GET /admin/account-maintenance/blacklist/options
+func (h *AccountMaintenanceHandler) BlacklistOptions(c *gin.Context) {
+	options, err := h.svc.BlacklistOptions(c.Request.Context())
+	if err != nil {
+		respondAccountMaintenanceError(c, err)
+		return
+	}
+	response.Success(c, options)
+}
+
 func parseAccountMaintenanceGroupID(c *gin.Context) (int64, bool) {
 	raw := strings.TrimSpace(c.Query("group_id"))
 	if raw == "" {
@@ -193,6 +252,21 @@ func parseAccountMaintenanceGroupID(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return groupID, true
+}
+
+// parseAccountMaintenanceProbeStatus reads the optional probe_status filter: the
+// status of the account's most recent probe run.
+func parseAccountMaintenanceProbeStatus(c *gin.Context) (string, bool) {
+	raw := strings.TrimSpace(c.Query("probe_status"))
+	if raw == "" {
+		return "", true
+	}
+	switch raw {
+	case service.AccountMaintenanceStatusSuccess, service.AccountMaintenanceStatusPartial, service.AccountMaintenanceStatusFailed:
+		return raw, true
+	}
+	response.BadRequest(c, "Invalid probe_status")
+	return "", false
 }
 
 func parseAccountMaintenanceID(c *gin.Context, param string) (int64, bool) {
@@ -214,6 +288,8 @@ func respondAccountMaintenanceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrAccountMaintenanceInvalidAccountIDs):
 		response.BadRequest(c, err.Error())
 	case errors.Is(err, service.ErrAccountMaintenanceWhitelistEmpty):
+		response.BadRequest(c, err.Error())
+	case errors.Is(err, service.ErrAccountMaintenanceBlacklistTooLarge):
 		response.BadRequest(c, err.Error())
 	default:
 		response.ErrorFrom(c, err)

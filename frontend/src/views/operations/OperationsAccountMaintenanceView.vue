@@ -7,8 +7,11 @@ import { formatDateTimeToMinute } from '@/utils/format'
 import { formatMultiplier, multiplierBadgeClass } from '@/utils/publicTransitFormat'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { adminAPI } from '@/api/admin'
+import type { Account } from '@/types'
 import {
   accountMaintenanceAPI,
+  type AccountMaintenanceBlacklist,
+  type AccountMaintenanceBlacklistOptions,
   type AccountMaintenanceEnqueueResult,
   type AccountMaintenanceModelList,
   type AccountMaintenanceModelResult,
@@ -24,6 +27,8 @@ import Pagination from '@/components/common/Pagination.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
+import AccountMaintenanceBlacklistDialog from './AccountMaintenanceBlacklistDialog.vue'
 
 type SchedulingState =
   | 'schedulable'
@@ -53,7 +58,8 @@ const groups = ref<Array<{ id: number; name: string }>>([])
 const draftSearch = ref('')
 const draftPlatform = ref<string | number | boolean | null>('')
 const draftGroupId = ref<string | number | boolean | null>(0)
-const appliedQuery = reactive({ search: '', platform: '', groupId: 0 })
+const draftProbeStatus = ref<string | number | boolean | null>('')
+const appliedQuery = reactive({ search: '', platform: '', groupId: 0, probeStatus: '' })
 
 let loadVersion = 0
 let timer: ReturnType<typeof setInterval> | undefined
@@ -89,6 +95,32 @@ const overallError = ref('')
 const overallOnlyFailed = ref(false)
 let overallVersion = 0
 
+const blacklistOpen = ref(false)
+const blacklist = ref<AccountMaintenanceBlacklist>({ group_ids: [], account_ids: [] })
+const blacklistOptions = ref<AccountMaintenanceBlacklistOptions | null>(null)
+const blacklistLoading = ref(false)
+const blacklistError = ref('')
+const blacklistSaving = ref(false)
+let blacklistVersion = 0
+
+function normalizeBlacklist(
+  value: AccountMaintenanceBlacklist | undefined
+): AccountMaintenanceBlacklist {
+  return { group_ids: value?.group_ids ?? [], account_ids: value?.account_ids ?? [] }
+}
+
+const blacklistCount = computed(
+  () => blacklist.value.group_ids.length + blacklist.value.account_ids.length
+)
+const blacklistTitle = computed(() =>
+  blacklistCount.value > 0
+    ? t('operationsConsole.accountMaintenanceBlacklistCount', {
+        groups: blacklist.value.group_ids.length,
+        accounts: blacklist.value.account_ids.length
+      })
+    : undefined
+)
+
 const platformOptions = computed(() => [
   { value: '', label: t('operationsConsole.accountMaintenanceAllPlatforms') },
   ...CONCRETE_PLATFORM_OPTIONS.map(option => ({ ...option }))
@@ -98,6 +130,21 @@ const groupOptions = computed(() => [
   { value: 0, label: t('operationsConsole.accountMaintenanceAllGroups') },
   { value: -1, label: t('operationsConsole.ungrouped') },
   ...groups.value.map(group => ({ value: group.id, label: group.name }))
+])
+
+// "Probe result" is the outcome of the account's most recent probe run, which is
+// what the table's 最近探测 column shows. Values match the backend probe_status filter.
+const probeStatusOptions = computed(() => [
+  { value: '', label: t('operationsConsole.accountMaintenanceProbeResultAll') },
+  {
+    value: 'success',
+    label: t('operationsConsole.accountMaintenanceProbeResultNormal')
+  },
+  {
+    value: 'partial',
+    label: t('operationsConsole.accountMaintenanceProbeResultPartial')
+  },
+  { value: 'failed', label: t('operationsConsole.accountMaintenanceProbeResultError') }
 ])
 
 const selectedSet = computed(() => new Set(selectedIds.value))
@@ -191,7 +238,8 @@ async function load(options: { silent?: boolean } = {}) {
       page_size: pageSize.value,
       search: appliedQuery.search,
       platform: appliedQuery.platform,
-      group_id: appliedQuery.groupId
+      group_id: appliedQuery.groupId,
+      probe_status: appliedQuery.probeStatus
     })
     if (request !== loadVersion) return
     rows.value = data.items ?? []
@@ -224,6 +272,8 @@ function applyQuery() {
   appliedQuery.platform = typeof draftPlatform.value === 'string' ? draftPlatform.value : ''
   appliedQuery.groupId =
     typeof draftGroupId.value === 'number' ? draftGroupId.value : Number(draftGroupId.value) || 0
+  appliedQuery.probeStatus =
+    typeof draftProbeStatus.value === 'string' ? draftProbeStatus.value : ''
   page.value = 1
   selectedIds.value = []
   void load()
@@ -233,6 +283,7 @@ function resetQuery() {
   draftSearch.value = ''
   draftPlatform.value = ''
   draftGroupId.value = 0
+  draftProbeStatus.value = ''
   applyQuery()
 }
 
@@ -265,6 +316,56 @@ function isRunActive(status?: string) {
 
 function rowBusy(row: AccountMaintenanceRow) {
   return isRunActive(row.last_pull_status) || isRunActive(row.last_probe_status)
+}
+
+// Priority and schedulable are edited in place through the regular admin account
+// APIs, so the table gets the same validation, audit log and scheduler sync as
+// the admin account page.
+const togglingSchedulable = reactive(new Set<number>())
+
+// The page refreshes itself every few seconds, so a row object captured before a
+// request may no longer be the one on screen: apply edits by account id instead.
+function patchRow(
+  id: number,
+  patch: Partial<Pick<AccountMaintenanceRow, 'priority' | 'schedulable'>>
+) {
+  const current = rows.value.find(item => item.id === id)
+  if (current) Object.assign(current, patch)
+}
+
+function handlePriorityUpdated(row: AccountMaintenanceRow, updated: Pick<Account, 'priority'>) {
+  // The editor already shows the saved value; mirror it onto the row so it stops
+  // looking unsaved, then re-read the list so no older in-flight response can
+  // put the previous priority back.
+  patchRow(row.id, { priority: updated.priority })
+  void load({ silent: true })
+}
+
+async function handleToggleSchedulable(row: AccountMaintenanceRow) {
+  if (togglingSchedulable.has(row.id)) return
+  togglingSchedulable.add(row.id)
+  const previous = row.schedulable
+  // Follow the click at once; the badge next to the switch is derived from this flag.
+  patchRow(row.id, { schedulable: !previous })
+  try {
+    const updated = await adminAPI.accounts.setSchedulable(row.id, !previous)
+    patchRow(row.id, { schedulable: updated?.schedulable ?? !previous })
+    void load({ silent: true })
+  } catch (error) {
+    patchRow(row.id, { schedulable: previous })
+    app.showError(
+      extractApiErrorMessage(
+        error,
+        t('operationsConsole.accountMaintenanceToggleSchedulableFailed')
+      )
+    )
+  } finally {
+    togglingSchedulable.delete(row.id)
+  }
+}
+
+function showInlineError(message: string) {
+  app.showError(message)
 }
 
 function probeProcessed(row: AccountMaintenanceRow) {
@@ -490,7 +591,8 @@ async function loadOverallReport() {
       page_size: overallPageSize.value,
       search: appliedQuery.search,
       platform: appliedQuery.platform,
-      group_id: appliedQuery.groupId
+      group_id: appliedQuery.groupId,
+      probe_status: appliedQuery.probeStatus
     })
     if (version !== overallVersion) return
     overallData.value = data
@@ -671,6 +773,73 @@ async function selectReport(reportId: number) {
   }
 }
 
+async function loadBlacklist() {
+  try {
+    blacklist.value = normalizeBlacklist(await accountMaintenanceAPI.blacklist())
+  } catch {
+    // The table is filtered on the server either way; the badge is informational only.
+  }
+}
+
+async function openBlacklist() {
+  if (reportOpen.value) closeReport()
+  if (modelsOpen.value) closeModels()
+  if (overallOpen.value) closeOverallReport()
+  blacklistOpen.value = true
+  blacklistOptions.value = null
+  await loadBlacklistOptions()
+}
+
+async function loadBlacklistOptions() {
+  const version = ++blacklistVersion
+  blacklistLoading.value = true
+  blacklistError.value = ''
+  try {
+    const [saved, options] = await Promise.all([
+      accountMaintenanceAPI.blacklist(),
+      accountMaintenanceAPI.blacklistOptions()
+    ])
+    if (version !== blacklistVersion) return
+    blacklist.value = normalizeBlacklist(saved)
+    blacklistOptions.value = options
+  } catch (error) {
+    if (version === blacklistVersion) {
+      blacklistError.value = extractApiErrorMessage(
+        error,
+        t('operationsConsole.accountMaintenanceBlacklistOptionsLoadFailed')
+      )
+    }
+  } finally {
+    if (version === blacklistVersion) blacklistLoading.value = false
+  }
+}
+
+function closeBlacklist() {
+  if (blacklistSaving.value) return
+  blacklistOpen.value = false
+  blacklistVersion++
+}
+
+async function saveBlacklist(payload: AccountMaintenanceBlacklist) {
+  if (blacklistSaving.value) return
+  blacklistSaving.value = true
+  try {
+    const saved = await accountMaintenanceAPI.updateBlacklist(payload)
+    blacklist.value = normalizeBlacklist(saved)
+    blacklistOpen.value = false
+    app.showSuccess(t('operationsConsole.accountMaintenanceBlacklistSaved'))
+    page.value = 1
+    selectedIds.value = []
+    await load()
+  } catch (error) {
+    app.showError(
+      extractApiErrorMessage(error, t('operationsConsole.accountMaintenanceBlacklistSaveFailed'))
+    )
+  } finally {
+    blacklistSaving.value = false
+  }
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || deleteFailedOpen.value) return
   if (overallOpen.value) {
@@ -688,6 +857,7 @@ watch([reportOpen, modelsOpen, overallOpen], ([report, models, overall]) => {
 
 onMounted(() => {
   void loadGroups()
+  void loadBlacklist()
   void load()
   window.addEventListener('keydown', onKeydown)
   timer = setInterval(() => {
@@ -711,6 +881,21 @@ onUnmounted(() => {
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          data-testid="account-maintenance-blacklist"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-dark-700 dark:bg-dark-900 dark:text-slate-200 dark:hover:bg-dark-800"
+          :title="blacklistTitle"
+          @click="openBlacklist"
+        >
+          <Icon name="ban" size="sm" />
+          {{ t('operationsConsole.accountMaintenanceBlacklist') }}
+          <span
+            v-if="blacklistCount > 0"
+            data-testid="account-maintenance-blacklist-count"
+            class="rounded-full bg-primary-100 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary-700 dark:bg-primary-900/50 dark:text-primary-300"
+          >{{ blacklistCount }}</span>
+        </button>
+        <button
+          type="button"
           data-testid="account-maintenance-overall-report"
           class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-dark-700 dark:bg-dark-900 dark:text-slate-200 dark:hover:bg-dark-800"
           @click="openOverallReport"
@@ -731,7 +916,7 @@ onUnmounted(() => {
     </div>
 
     <form
-      class="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_200px_auto] xl:items-end"
+      class="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_200px_170px_auto] xl:items-end"
       @submit.prevent="applyQuery"
     >
       <label class="min-w-0 space-y-1 text-xs text-slate-500 dark:text-dark-300">
@@ -749,6 +934,13 @@ onUnmounted(() => {
       <label class="min-w-0 space-y-1 text-xs text-slate-500 dark:text-dark-300">
         <span>{{ t('operationsConsole.accountMaintenanceGroup') }}</span>
         <Select v-model="draftGroupId" :options="groupOptions" />
+      </label>
+      <label
+        class="min-w-0 space-y-1 text-xs text-slate-500 dark:text-dark-300"
+        data-testid="account-maintenance-filter-probe-status"
+      >
+        <span>{{ t('operationsConsole.accountMaintenanceProbeResult') }}</span>
+        <Select v-model="draftProbeStatus" :options="probeStatusOptions" />
       </label>
       <div class="flex gap-2 sm:col-span-2 xl:col-span-1">
         <button
@@ -829,7 +1021,7 @@ onUnmounted(() => {
       <table class="min-w-full divide-y divide-slate-200 text-sm dark:divide-dark-800">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-dark-950 dark:text-dark-400">
           <tr>
-            <th class="w-10 px-4 py-3 text-left font-medium">
+            <th class="w-10 px-3 py-3 text-left font-medium">
               <input
                 type="checkbox"
                 class="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-800"
@@ -838,24 +1030,25 @@ onUnmounted(() => {
                 @change="toggleAll"
               />
             </th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceName') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceMultiplier') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceSchedulingStatus') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceGroups') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceLastPull') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceLastProbe') }}</th>
-            <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceActions') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceName') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceMultiplier') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenancePriority') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceSchedulingStatus') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceGroups') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceLastPull') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceLastProbe') }}</th>
+            <th class="whitespace-nowrap px-3 py-3 text-left font-medium">{{ t('operationsConsole.accountMaintenanceActions') }}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-dark-800">
           <tr v-if="loading && rows.length === 0">
-            <td colspan="8" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.loading') }}</td>
+            <td colspan="9" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.loading') }}</td>
           </tr>
           <tr v-else-if="rows.length === 0">
-            <td colspan="8" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.accountMaintenanceEmpty') }}</td>
+            <td colspan="9" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.accountMaintenanceEmpty') }}</td>
           </tr>
           <tr v-for="row in rows" :key="row.id" data-testid="account-maintenance-row">
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
               <input
                 type="checkbox"
                 class="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-800"
@@ -864,8 +1057,8 @@ onUnmounted(() => {
                 @change="toggleOne(row.id)"
               />
             </td>
-            <td class="px-4 py-3">
-              <div class="flex min-w-48 items-center gap-2">
+            <td class="px-3 py-3">
+              <div class="flex min-w-40 items-center gap-2">
                 <PlatformIcon :platform="row.platform" size="sm" class="text-slate-500 dark:text-dark-300" />
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
@@ -876,20 +1069,48 @@ onUnmounted(() => {
                 </div>
               </div>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
               <span
                 class="inline-flex min-w-[58px] items-center justify-center rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1"
                 :class="multiplierBadgeClass(row.rate_multiplier)"
               >{{ formatMultiplier(row.rate_multiplier) }}</span>
             </td>
-            <td class="px-4 py-3">
-              <span
-                class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1"
-                :class="schedulingStateClass(schedulingState(row))"
-                :title="schedulingTitle(row)"
-              >{{ schedulingStateLabel(schedulingState(row)) }}</span>
+            <td class="px-3 py-3">
+              <AccountPriorityCell
+                :account="row"
+                @updated="handlePriorityUpdated(row, $event)"
+                @error="showInlineError"
+              />
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
+              <div class="flex items-center gap-2 whitespace-nowrap">
+                <span
+                  data-testid="account-maintenance-scheduling-state"
+                  class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1"
+                  :class="schedulingStateClass(schedulingState(row))"
+                  :title="schedulingTitle(row)"
+                >{{ schedulingStateLabel(schedulingState(row)) }}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  data-testid="account-maintenance-schedulable"
+                  class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus:ring-offset-dark-800"
+                  :class="row.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-slate-200 hover:bg-slate-300 dark:bg-dark-600 dark:hover:bg-dark-500'"
+                  :aria-checked="row.schedulable"
+                  :aria-label="t('operationsConsole.accountMaintenanceSchedulingStatus')"
+                  :disabled="togglingSchedulable.has(row.id)"
+                  :title="row.schedulable ? t('operationsConsole.accountMaintenancePauseScheduling') : t('operationsConsole.accountMaintenanceResumeScheduling')"
+                  @click="handleToggleSchedulable(row)"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
+                    :class="row.schedulable ? 'translate-x-4' : 'translate-x-0'"
+                  ></span>
+                </button>
+              </div>
+            </td>
+            <td class="px-3 py-3">
               <div v-if="row.groups.length > 0" class="flex max-w-56 flex-wrap gap-1">
                 <span
                   v-for="group in row.groups.slice(0, 3)"
@@ -904,7 +1125,7 @@ onUnmounted(() => {
               </div>
               <span v-else class="text-xs text-slate-400 dark:text-dark-400">{{ t('operationsConsole.ungrouped') }}</span>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
               <div class="space-y-1 text-xs">
                 <div class="flex items-center gap-1.5">
                   <span
@@ -924,7 +1145,7 @@ onUnmounted(() => {
                 >{{ runStatusLabel(row.last_pull_status) }}</span>
               </div>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
               <div class="space-y-1 text-xs">
                 <div class="flex items-center gap-1.5">
                   <span
@@ -964,7 +1185,7 @@ onUnmounted(() => {
                 </div>
               </div>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-3">
               <div class="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -1460,6 +1681,18 @@ onUnmounted(() => {
         </aside>
       </div>
     </Teleport>
+
+    <AccountMaintenanceBlacklistDialog
+      :show="blacklistOpen"
+      :blacklist="blacklist"
+      :options="blacklistOptions"
+      :loading="blacklistLoading"
+      :error="blacklistError"
+      :saving="blacklistSaving"
+      @close="closeBlacklist"
+      @retry="loadBlacklistOptions"
+      @save="saveBlacklist"
+    />
   </section>
 </template>
 
