@@ -20,9 +20,9 @@ const stubs = {
     template: '<span data-group-badge>{{ name }}:{{ rateMultiplier }}:{{ userRateMultiplier }}</span>',
   },
   SupportedModelChip: {
-    props: ['model', 'noPricingLabel', 'showPlatform'],
+    props: ['model', 'noPricingLabel', 'showPlatform', 'priceUnit'],
     template:
-      '<span data-model-chip :data-show-platform="showPlatform">{{ model.name }}:{{ noPricingLabel }}</span>',
+      '<span data-model-chip :data-show-platform="showPlatform" :data-price-unit="priceUnit">{{ model.name }}:{{ noPricingLabel }}</span>',
   },
 }
 
@@ -100,6 +100,14 @@ describe('AvailableChannelGroupCard', () => {
 
     expect(card.get('[data-model-chip]').attributes('data-show-platform')).toBe('false')
     expect(card.findAll('[data-platform-icon]')).toHaveLength(1)
+  })
+
+  it('passes the group price unit down to every model chip', () => {
+    const card = mountCard(entry({ group: { ...entry().group, price_unit: '¥' } }))
+
+    expect(
+      card.findAll('[data-model-chip]').map((chip) => chip.attributes('data-price-unit'))
+    ).toEqual(['¥', '¥'])
   })
 
   it('shows the placeholder when the group lists no models', () => {

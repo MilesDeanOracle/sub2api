@@ -52,6 +52,11 @@ func (Group) Fields() []ent.Field {
 		field.Float("rate_multiplier").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(1.0),
+		// 定价展示单位（如 ¥、元）；空字符串表示默认 "$"，仅影响用户端「可用渠道」的展示。
+		field.String("price_unit").
+			MaxLen(8).
+			Default("").
+			Comment("价格展示单位；空字符串表示默认 $"),
 		// 高峰时段倍率（added by migration 158）
 		field.Bool("peak_rate_enabled").
 			Default(false).

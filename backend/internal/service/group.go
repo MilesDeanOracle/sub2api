@@ -22,6 +22,9 @@ type Group struct {
 	I18n           GroupI18n // 名称与描述的界面语言译文；缺失的语言沿用 Name/Description
 	Platform       string
 	RateMultiplier float64
+	// PriceUnit 是分组定价的展示单位（如 ¥）；空字符串表示默认 "$"。
+	// 仅用于用户端「可用渠道」展示，不参与计价或计费。
+	PriceUnit string
 	// 高峰时段倍率：peak_rate_enabled 为 true 且当前时刻处于 [PeakStart, PeakEnd) 时，
 	// token 计费倍率额外乘以 PeakRateMultiplier。详见 PeakMultiplierAt。
 	PeakRateEnabled    bool

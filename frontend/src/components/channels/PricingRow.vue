@@ -15,11 +15,15 @@ const props = withDefaults(
     value: number | null
     unit: string
     scale: number
+    /** 展示用货币/计价单位前缀；默认 "$"。 */
+    priceUnit?: string
   }>(),
-  { value: null }
+  { value: null, priceUnit: '$' }
 )
 
 const display = computed(() =>
-  props.value == null ? '-' : `${formatScaled(props.value, props.scale)} ${props.unit}`
+  props.value == null
+    ? '-'
+    : `${formatScaled(props.value, props.scale, 0, props.priceUnit)} ${props.unit}`
 )
 </script>

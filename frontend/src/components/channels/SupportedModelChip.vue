@@ -72,18 +72,21 @@
                 :value="model.pricing.input_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 :label="t(prefixKey('outputPrice'))"
                 :value="model.pricing.output_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 :label="t(prefixKey('cacheWrite5mPrice'))"
                 :value="model.pricing.cache_write_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 v-if="model.pricing.cache_write_1h_price != null"
@@ -91,6 +94,7 @@
                 :value="model.pricing.cache_write_1h_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 v-if="model.pricing.cache_write_12h_price != null"
@@ -98,12 +102,14 @@
                 :value="model.pricing.cache_write_12h_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 :label="t(prefixKey('cacheReadPrice'))"
                 :value="model.pricing.cache_read_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 v-if="model.pricing.image_input_price != null && model.pricing.image_input_price > 0"
@@ -111,6 +117,7 @@
                 :value="model.pricing.image_input_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
               <PricingRow
                 v-if="model.pricing.image_output_price != null && model.pricing.image_output_price > 0"
@@ -118,6 +125,7 @@
                 :value="model.pricing.image_output_price"
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
+                :price-unit="effectivePriceUnit"
               />
             </template>
 
@@ -130,6 +138,7 @@
               :value="model.pricing.per_request_price"
               :unit="t(prefixKey('unitPerRequest'))"
               :scale="1"
+              :price-unit="effectivePriceUnit"
             />
 
             <PricingRow
@@ -141,6 +150,7 @@
               :value="model.pricing.image_output_price"
               :unit="t(prefixKey('unitPerRequest'))"
               :scale="1"
+              :price-unit="effectivePriceUnit"
             />
 
             <PricingRow
@@ -149,6 +159,7 @@
               :value="model.pricing.per_request_price"
               :unit="t(prefixKey('unitPerSecond'))"
               :scale="1"
+              :price-unit="effectivePriceUnit"
             />
 
             <div
@@ -210,16 +221,22 @@ const props = withDefaults(
      * 仅用于视觉，不影响业务逻辑。
      */
     platformHint?: string
+    /** 分组定价的展示单位（如 ¥）；空字符串表示默认 "$"。 */
+    priceUnit?: string
   }>(),
   {
     pricingKeyPrefix: 'availableChannels.pricing',
     noPricingLabel: '',
     showPlatform: true,
-    platformHint: ''
+    platformHint: '',
+    priceUnit: ''
   }
 )
 
 const effectivePlatform = computed<string>(() => props.model.platform || props.platformHint || '')
+
+/** 展示单位为空时回落到 $；后端未配置分组单位时返回空字符串。 */
+const effectivePriceUnit = computed(() => props.priceUnit || '$')
 
 const { t } = useI18n()
 
@@ -266,14 +283,14 @@ function formatRange(min: number, max: number | null): string {
 
 function formatInterval(iv: UserPricingInterval, pricing: UserSupportedModelPricing): string {
   if (pricing.billing_mode === BILLING_MODE_VIDEO) {
-    return `${formatScaled(iv.per_request_price, 1)} ${t(prefixKey('unitPerSecond'))}`
+    return `${formatScaled(iv.per_request_price, 1, 0, effectivePriceUnit.value)} ${t(prefixKey('unitPerSecond'))}`
   }
   if (pricing.billing_mode === BILLING_MODE_PER_REQUEST || pricing.billing_mode === BILLING_MODE_IMAGE) {
-    return formatScaled(iv.per_request_price, 1)
+    return formatScaled(iv.per_request_price, 1, 0, effectivePriceUnit.value)
   }
   const resolved = resolveIntervalPrices(iv, pricing)
-  const input = formatScaled(resolved.input_price, perMillionScale)
-  const output = formatScaled(resolved.output_price, perMillionScale)
+  const input = formatScaled(resolved.input_price, perMillionScale, 0, effectivePriceUnit.value)
+  const output = formatScaled(resolved.output_price, perMillionScale, 0, effectivePriceUnit.value)
   return `${input} / ${output}`
 }
 

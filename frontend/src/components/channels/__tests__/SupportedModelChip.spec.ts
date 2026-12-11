@@ -107,6 +107,40 @@ describe('SupportedModelChip', () => {
     wrapper.unmount()
   })
 
+  it('uses the group price unit as the prefix for token prices', async () => {
+    const wrapper = mount(SupportedModelChip, {
+      attachTo: document.body,
+      props: {
+        priceUnit: '¥',
+        model: {
+          name: 'deepseek-chat',
+          platform: '',
+          pricing: {
+            billing_mode: 'token',
+            input_price: 1e-6,
+            output_price: 2e-6,
+            cache_write_price: null,
+            cache_read_price: null,
+            image_input_price: null,
+            image_output_price: null,
+            per_request_price: null,
+            intervals: []
+          }
+        }
+      }
+    })
+    try {
+      await wrapper.find('[tabindex="0"]').trigger('mouseenter')
+      await nextTick()
+      const text = document.body.textContent || ''
+      expect(text).toContain('¥1')
+      expect(text).toContain('¥2')
+      expect(text).not.toContain('$1')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps the model name in its own truncating block so a width-capped chip shows an ellipsis', () => {
     const wrapper = mount(SupportedModelChip, {
       props: { model: { name: 'us.anthropic.claude-3-5-sonnet-20241022-v2:0', platform: '', pricing: null } }

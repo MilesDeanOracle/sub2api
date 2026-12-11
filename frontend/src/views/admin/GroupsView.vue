@@ -654,6 +654,17 @@
           <p class="input-hint">{{ t("admin.groups.rateMultiplierHint") }}</p>
         </div>
         <div>
+          <label class="input-label">{{ t("admin.groups.form.priceUnit") }}</label>
+          <input
+            v-model="createForm.price_unit"
+            type="text"
+            maxlength="8"
+            class="input"
+            :placeholder="t('admin.groups.form.priceUnitPlaceholder')"
+          />
+          <p class="input-hint">{{ t("admin.groups.form.priceUnitHint") }}</p>
+        </div>
+        <div>
           <label class="input-label">{{ t("admin.groups.form.rpmLimit") }}</label>
           <input
             v-model.number="createForm.rpm_limit"
@@ -2246,6 +2257,17 @@
             class="input"
             data-tour="group-form-multiplier"
           />
+        </div>
+        <div>
+          <label class="input-label">{{ t("admin.groups.form.priceUnit") }}</label>
+          <input
+            v-model="editForm.price_unit"
+            type="text"
+            maxlength="8"
+            class="input"
+            :placeholder="t('admin.groups.form.priceUnitPlaceholder')"
+          />
+          <p class="input-hint">{{ t("admin.groups.form.priceUnitHint") }}</p>
         </div>
         <div>
           <label class="input-label">{{ t("admin.groups.form.rpmLimit") }}</label>
@@ -4918,6 +4940,7 @@ const createForm = reactive({
   i18n: {} as GroupI18n,
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
+  price_unit: "",
   is_exclusive: false,
   subscription_type: "standard" as SubscriptionType,
   daily_limit_usd: null as number | null,
@@ -5285,6 +5308,7 @@ const editForm = reactive({
   i18n: {} as GroupI18n,
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
+  price_unit: "",
   is_exclusive: false,
   status: "active" as "active" | "inactive",
   subscription_type: "standard" as SubscriptionType,
@@ -5769,6 +5793,7 @@ const closeCreateModal = () => {
   createForm.i18n = {};
   createForm.platform = "anthropic";
   createForm.rate_multiplier = 1.0;
+  createForm.price_unit = "";
   createForm.is_exclusive = false;
   createForm.subscription_type = "standard";
   createForm.daily_limit_usd = null;
@@ -6064,6 +6089,7 @@ const handleEdit = async (group: AdminGroup) => {
   );
   editForm.platform = group.platform;
   editForm.rate_multiplier = group.rate_multiplier;
+  editForm.price_unit = group.price_unit ?? "";
   editForm.is_exclusive = group.is_exclusive;
   editForm.status = group.status;
   editForm.subscription_type = group.subscription_type || "standard";

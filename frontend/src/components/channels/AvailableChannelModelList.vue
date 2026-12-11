@@ -10,6 +10,7 @@
       :pricing-key-prefix="pricingKeyPrefix"
       :no-pricing-label="noPricingLabel"
       :show-platform="showPlatform"
+      :price-unit="priceUnit"
     />
     <span v-if="models.length === 0" class="text-xs text-gray-400">{{ noModelsLabel }}</span>
   </div>
@@ -27,12 +28,15 @@ withDefaults(
     noModelsLabel?: string
     /** composite 分组一行里混有多个平台的模型时，在模型标签上标出各自平台。 */
     showPlatform?: boolean
+    /** 分组定价的展示单位（如 ¥）；空字符串表示默认 $。 */
+    priceUnit?: string
   }>(),
   {
     pricingKeyPrefix: 'availableChannels.pricing',
     noPricingLabel: '',
     noModelsLabel: '',
-    showPlatform: false
+    showPlatform: false,
+    priceUnit: ''
   }
 )
 </script>

@@ -35,6 +35,7 @@
         :no-pricing-label="noPricingLabel"
         :no-models-label="noModelsLabel"
         :show-platform="row.group.platform === 'composite'"
+        :price-unit="row.group.price_unit"
       />
     </div>
   </article>

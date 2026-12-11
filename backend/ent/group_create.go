@@ -112,6 +112,20 @@ func (_c *GroupCreate) SetNillableRateMultiplier(v *float64) *GroupCreate {
 	return _c
 }
 
+// SetPriceUnit sets the "price_unit" field.
+func (_c *GroupCreate) SetPriceUnit(v string) *GroupCreate {
+	_c.mutation.SetPriceUnit(v)
+	return _c
+}
+
+// SetNillablePriceUnit sets the "price_unit" field if the given value is not nil.
+func (_c *GroupCreate) SetNillablePriceUnit(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetPriceUnit(*v)
+	}
+	return _c
+}
+
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
 func (_c *GroupCreate) SetPeakRateEnabled(v bool) *GroupCreate {
 	_c.mutation.SetPeakRateEnabled(v)
@@ -1089,6 +1103,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultRateMultiplier
 		_c.mutation.SetRateMultiplier(v)
 	}
+	if _, ok := _c.mutation.PriceUnit(); !ok {
+		v := group.DefaultPriceUnit
+		_c.mutation.SetPriceUnit(v)
+	}
 	if _, ok := _c.mutation.PeakRateEnabled(); !ok {
 		v := group.DefaultPeakRateEnabled
 		_c.mutation.SetPeakRateEnabled(v)
@@ -1281,6 +1299,14 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.RateMultiplier(); !ok {
 		return &ValidationError{Name: "rate_multiplier", err: errors.New(`ent: missing required field "Group.rate_multiplier"`)}
+	}
+	if _, ok := _c.mutation.PriceUnit(); !ok {
+		return &ValidationError{Name: "price_unit", err: errors.New(`ent: missing required field "Group.price_unit"`)}
+	}
+	if v, ok := _c.mutation.PriceUnit(); ok {
+		if err := group.PriceUnitValidator(v); err != nil {
+			return &ValidationError{Name: "price_unit", err: fmt.Errorf(`ent: validator failed for field "Group.price_unit": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.PeakRateEnabled(); !ok {
 		return &ValidationError{Name: "peak_rate_enabled", err: errors.New(`ent: missing required field "Group.peak_rate_enabled"`)}
@@ -1527,6 +1553,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)
 		_node.RateMultiplier = value
+	}
+	if value, ok := _c.mutation.PriceUnit(); ok {
+		_spec.SetField(group.FieldPriceUnit, field.TypeString, value)
+		_node.PriceUnit = value
 	}
 	if value, ok := _c.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)
@@ -2019,6 +2049,18 @@ func (u *GroupUpsert) UpdateRateMultiplier() *GroupUpsert {
 // AddRateMultiplier adds v to the "rate_multiplier" field.
 func (u *GroupUpsert) AddRateMultiplier(v float64) *GroupUpsert {
 	u.Add(group.FieldRateMultiplier, v)
+	return u
+}
+
+// SetPriceUnit sets the "price_unit" field.
+func (u *GroupUpsert) SetPriceUnit(v string) *GroupUpsert {
+	u.Set(group.FieldPriceUnit, v)
+	return u
+}
+
+// UpdatePriceUnit sets the "price_unit" field to the value that was provided on create.
+func (u *GroupUpsert) UpdatePriceUnit() *GroupUpsert {
+	u.SetExcluded(group.FieldPriceUnit)
 	return u
 }
 
@@ -3174,6 +3216,20 @@ func (u *GroupUpsertOne) AddRateMultiplier(v float64) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateRateMultiplier() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRateMultiplier()
+	})
+}
+
+// SetPriceUnit sets the "price_unit" field.
+func (u *GroupUpsertOne) SetPriceUnit(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPriceUnit(v)
+	})
+}
+
+// UpdatePriceUnit sets the "price_unit" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdatePriceUnit() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePriceUnit()
 	})
 }
 
@@ -4662,6 +4718,20 @@ func (u *GroupUpsertBulk) AddRateMultiplier(v float64) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateRateMultiplier() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRateMultiplier()
+	})
+}
+
+// SetPriceUnit sets the "price_unit" field.
+func (u *GroupUpsertBulk) SetPriceUnit(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPriceUnit(v)
+	})
+}
+
+// UpdatePriceUnit sets the "price_unit" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdatePriceUnit() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePriceUnit()
 	})
 }
 

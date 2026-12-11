@@ -12,9 +12,10 @@ import (
 
 // AvailableChannelHandler 处理用户侧「可用渠道」查询。
 //
-// 页面以分组为行：每个分组展示其账号此刻真正提供的模型，以及每个模型在该分组内的
-// 实收定价。模型来自账号白名单（与 GET /v1/models 同口径），而不是渠道管理里配置的
-// 模型；定价按实际扣费口径：分组模型定价 → 渠道定价 → 全局默认价（LiteLLM）。
+// 页面以分组为行：每个分组展示其可调度账号提供的模型，以及每个模型在该分组内的实收
+// 定价。模型来自账号「模型限制 - 白名单」的并集（与 GET /v1/models 同口径，停止调度的
+// 账号不计入），而不是渠道管理里配置的模型；定价按实际扣费口径：分组模型定价 →
+// 渠道定价 → 全局默认价（LiteLLM）。
 //
 // 返回前按用户裁剪：
 //  1. 行过滤：只保留当前用户可访问的分组；
@@ -64,6 +65,7 @@ type userAvailableGroup struct {
 	Platform           string  `json:"platform"`
 	SubscriptionType   string  `json:"subscription_type"`
 	RateMultiplier     float64 `json:"rate_multiplier"`
+	PriceUnit          string  `json:"price_unit"`
 	PeakRateEnabled    bool    `json:"peak_rate_enabled"`
 	PeakStart          string  `json:"peak_start"`
 	PeakEnd            string  `json:"peak_end"`
@@ -163,19 +165,32 @@ func (h *AvailableChannelHandler) List(c *gin.Context) {
 	response.Success(c, out)
 }
 
-// availableChannelGroupModels 返回分组此刻可列出的模型，口径与 GET /v1/models 对该分组
-// 一致：可调度账号的白名单，账号都没配置时回落平台默认列表，再套用分组模型白名单。
+// availableChannelGroupModels 返回分组此刻可列出的模型。
+//
+// 口径与 GET /v1/models 对该分组一致：只算可调度的账号（停止调度的不算），模型取账号
+// 「模型限制 - 白名单」的并集，账号都没配置时回落平台默认列表，再套用分组模型白名单。
+// 区别在于每次请求都直接查库，不走 /v1/models 的列表缓存。分组在所属平台下没有可调度
+// 账号时不展示，也不回落默认列表。
 // Composite 分组按具体平台展开，路由公开 ID 归在 composite 平台下。
 func availableChannelGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
-	if group == nil {
+	if group == nil || gatewayService == nil {
 		return nil
 	}
+	catalog, err := gatewayService.LoadGroupModelCatalog(ctx, group.ID)
+	if err != nil {
+		return nil
+	}
+	lister := catalogGroupModelsLister(gatewayService, catalog)
+
 	if group.Platform == service.PlatformComposite {
-		return compositeGroupModels(ctx, gatewayService, group)
+		return compositeGroupModels(ctx, gatewayService, lister, group)
 	}
 
 	platform := group.Platform
-	names := groupListableModels(ctx, gatewayService, group, platform)
+	if _, hasAccounts := lister.platform(ctx, &group.ID, platform); !hasAccounts {
+		return nil
+	}
+	names := groupListableModels(ctx, lister, group, platform)
 	if group.ModelAllowlistEnabled() {
 		names = group.ModelAllowlist.FilterForListing(modelListingSource(platform, names, defaultModelIDsForPlatform(platform)))
 	} else if names == nil {
@@ -191,18 +206,16 @@ func availableChannelGroupModels(ctx context.Context, gatewayService *service.Ga
 
 // compositeGroupModels 是 composite 分组的 availableChannelGroupModels：先按具体平台
 // 收集，开启模型白名单时再按白名单过滤（保持原顺序）。
-func compositeGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
+func compositeGroupModels(ctx context.Context, gatewayService *service.GatewayService, lister groupModelsLister, group *service.Group) []listedGroupModel {
 	groupID := &group.ID
-	entries := compositeAvailableModelsWithPlatform(ctx, gatewayService, groupID, "", true)
+	entries := compositeAvailableModelsWithPlatform(ctx, gatewayService, lister, groupID, "", true)
 	if !group.ModelAllowlistEnabled() {
 		return entries
 	}
 	if len(entries) == 0 {
-		// 与 /v1/models 一致：composite 下没有任何模型时，用 composite 默认列表过白名单。
-		entries = make([]listedGroupModel, 0)
-		for _, name := range defaultModelIDsForPlatform(service.PlatformComposite) {
-			entries = append(entries, listedGroupModel{Name: name, Platform: service.PlatformComposite})
-		}
+		// 没有可调度账号和路由的分组不展示。/v1/models 此时还会拿 composite 默认
+		// 列表过一遍白名单，但那是给客户端兜底的，页面上没有可展示的内容。
+		return nil
 	}
 	source := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -273,6 +286,7 @@ func userAvailableGroupFrom(group *service.Group, acceptLanguage string) userAva
 		Platform:           group.Platform,
 		SubscriptionType:   group.SubscriptionType,
 		RateMultiplier:     group.RateMultiplier,
+		PriceUnit:          group.PriceUnit,
 		PeakRateEnabled:    group.PeakRateEnabled,
 		PeakStart:          group.PeakStart,
 		PeakEnd:            group.PeakEnd,

@@ -387,6 +387,18 @@ func normalizeCreateGroupInputForSimpleMode(input *CreateGroupInput) {
 	}
 }
 
+const maxGroupPriceUnitRunes = 8
+
+// normalizeGroupPriceUnit 清洗分组定价展示单位。空字符串表示默认 "$"；
+// 该字段只用于展示，不参与计价，所以只去掉首尾空白并限制长度。
+func normalizeGroupPriceUnit(raw string) (string, error) {
+	unit := strings.TrimSpace(raw)
+	if len([]rune(unit)) > maxGroupPriceUnitRunes {
+		return "", fmt.Errorf("price_unit must be at most %d characters", maxGroupPriceUnitRunes)
+	}
+	return unit, nil
+}
+
 func normalizeUpdateGroupInputForSimpleMode(input *UpdateGroupInput) {
 	if input == nil {
 		return
@@ -405,6 +417,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		return nil, errors.New("rate_multiplier must be > 0")
 	}
 	i18n, err := normalizeGroupI18n(input.I18n)
+	if err != nil {
+		return nil, err
+	}
+	priceUnit, err := normalizeGroupPriceUnit(input.PriceUnit)
 	if err != nil {
 		return nil, err
 	}
@@ -584,6 +600,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		I18n:                            i18n,
 		Platform:                        platform,
 		RateMultiplier:                  input.RateMultiplier,
+		PriceUnit:                       priceUnit,
 		IsExclusive:                     input.IsExclusive,
 		Status:                          StatusActive,
 		SubscriptionType:                subscriptionType,
@@ -810,6 +827,13 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 			return nil, errors.New("rate_multiplier must be > 0")
 		}
 		group.RateMultiplier = *input.RateMultiplier
+	}
+	if input.PriceUnit != nil {
+		priceUnit, normalizeErr := normalizeGroupPriceUnit(*input.PriceUnit)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		group.PriceUnit = priceUnit
 	}
 	if input.IsExclusive != nil {
 		group.IsExclusive = *input.IsExclusive

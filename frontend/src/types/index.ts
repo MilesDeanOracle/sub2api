@@ -650,6 +650,8 @@ export interface Group {
 export interface AdminGroup extends Group {
   // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
   i18n?: GroupI18n
+  /** 定价展示单位（如 ¥）；空字符串表示默认 "$"，仅影响用户端可用渠道展示。 */
+  price_unit?: string
   force_openai_fast: boolean
   force_openai_ultrafast: boolean
   free_openai_fast: boolean
@@ -823,6 +825,7 @@ export interface CreateGroupRequest {
   i18n?: GroupI18n
   platform?: GroupPlatform
   rate_multiplier?: number
+  price_unit?: string
   is_exclusive?: boolean
   subscription_type?: SubscriptionType
   daily_limit_usd?: number | null
@@ -891,6 +894,7 @@ export interface UpdateGroupRequest {
   i18n?: GroupI18n
   platform?: GroupPlatform
   rate_multiplier?: number
+  price_unit?: string
   is_exclusive?: boolean
   status?: 'active' | 'inactive'
   subscription_type?: SubscriptionType

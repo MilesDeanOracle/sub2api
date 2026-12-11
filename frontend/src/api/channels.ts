@@ -14,6 +14,8 @@ export interface UserAvailableGroup {
   subscription_type: string
   /** 分组默认倍率。用户专属倍率（若有）通过 /groups/rates 获取后在前端 join。 */
   rate_multiplier: number
+  /** 定价展示单位（如 ¥）；空字符串表示默认 "$"，仅影响展示。 */
+  price_unit?: string
   peak_rate_enabled: boolean
   peak_start: string
   peak_end: string

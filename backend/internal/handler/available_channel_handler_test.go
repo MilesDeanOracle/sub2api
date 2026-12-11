@@ -89,14 +89,66 @@ func TestAvailableChannelGroupModels_UsesAccountWhitelists(t *testing.T) {
 	}
 }
 
-func TestAvailableChannelGroupModels_FallsBackToPlatformDefaultsWithoutAccounts(t *testing.T) {
-	// 没有可调度账号时与 /v1/models 一致：展示平台默认列表。
-	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{}}
+func TestAvailableChannelGroupModels_ListsOnlyAccountWhitelist(t *testing.T) {
+	// 账号在「模型限制 - 白名单」里配了模型，就只列白名单，不补平台默认模型。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		7: {whitelistedAccount(1, service.PlatformOpenAI, "gpt-image-2.6-sunburst", "gpt-image-2.6-flare")},
+	}}
+	group := &service.Group{ID: 7, Platform: service.PlatformOpenAI}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	require.Equal(t, []string{"gpt-image-2.6-flare", "gpt-image-2.6-sunburst"}, listedModelNames(models))
+	for _, model := range models {
+		require.Equal(t, service.PlatformOpenAI, model.Platform)
+	}
+}
+
+func TestAvailableChannelGroupModels_FollowsAccountEdits(t *testing.T) {
+	// 调整账号白名单后再请求，页面立即反映：这里不走 /v1/models 的列表缓存。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		7: {whitelistedAccount(1, service.PlatformAnthropic, "claude-a")},
+	}}
+	gatewayService := availableChannelGatewayForTest(repo)
+	group := &service.Group{ID: 7, Platform: service.PlatformAnthropic}
+
+	first := availableChannelGroupModels(context.Background(), gatewayService, group)
+	require.Equal(t, []string{"claude-a"}, listedModelNames(first))
+
+	repo.byGroup[7] = []service.Account{whitelistedAccount(1, service.PlatformAnthropic, "claude-b")}
+	second := availableChannelGroupModels(context.Background(), gatewayService, group)
+	require.Equal(t, []string{"claude-b"}, listedModelNames(second))
+}
+
+func TestAvailableChannelGroupModels_FallsBackToPlatformDefaultsWithoutWhitelist(t *testing.T) {
+	// 账号启用中但没配白名单（= 不限制模型）：与 /v1/models 一致，展示平台默认列表。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		8: {{ID: 1, Platform: service.PlatformAnthropic}},
+	}}
 	group := &service.Group{ID: 8, Platform: service.PlatformAnthropic}
 
 	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
 
 	require.Equal(t, defaultModelIDsForPlatform(service.PlatformAnthropic), listedModelNames(models))
+}
+
+func TestAvailableChannelGroupModels_HidesGroupWithoutSchedulableAccounts(t *testing.T) {
+	// 分组里的账号都停止调度：不展示，也不回落平台默认列表。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{}}
+	group := &service.Group{ID: 8, Platform: service.PlatformAnthropic}
+
+	require.Nil(t, availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group))
+}
+
+func TestAvailableChannelGroupModels_HidesGroupWithoutAccountOnItsPlatform(t *testing.T) {
+	// 分组平台是 anthropic，组内只有 zhipu 账号：调度器不会把请求发给它们，分组没有
+	// 可展示的内容。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		11: {whitelistedAccount(1, service.PlatformZhipu, "glm-x")},
+	}}
+	group := &service.Group{ID: 11, Platform: service.PlatformAnthropic}
+
+	require.Nil(t, availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group))
 }
 
 func TestAvailableChannelGroupModels_AppliesModelAllowlist(t *testing.T) {
@@ -134,6 +186,31 @@ func TestAvailableChannelGroupModels_CompositeKeepsEachModelsPlatform(t *testing
 		"gpt-x":    service.PlatformOpenAI,
 		"claude-a": service.PlatformAnthropic,
 	}, byName)
+}
+
+func TestAvailableChannelGroupModels_CompositeOnlyListsPlatformsOfItsAccounts(t *testing.T) {
+	// Composite 分组只展开有账号的平台：没有账号的平台不补默认模型，CN 平台不回落
+	// Claude 默认列表。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		12: {whitelistedAccount(1, service.PlatformZhipu, "glm-x")},
+	}}
+	group := &service.Group{ID: 12, Platform: service.PlatformComposite}
+
+	models := availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group)
+
+	require.Equal(t, []listedGroupModel{{Name: "glm-x", Platform: service.PlatformZhipu}}, models)
+}
+
+func TestAvailableChannelGroupModels_CompositeWithoutAccountsStaysHiddenUnderAllowlist(t *testing.T) {
+	// 开了模型白名单也不会把一个没有账号的分组带回来。
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{}}
+	group := &service.Group{
+		ID:             13,
+		Platform:       service.PlatformComposite,
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5"}},
+	}
+
+	require.Nil(t, availableChannelGroupModels(context.Background(), availableChannelGatewayForTest(repo), group))
 }
 
 func TestAvailableChannelGroupModels_NilGroup(t *testing.T) {
@@ -229,12 +306,13 @@ func TestBuildGroupEntry_GroupPricingWinsOverChannelPricing(t *testing.T) {
 
 func TestBuildGroupEntry_WithoutChannelOrServices(t *testing.T) {
 	h := &AvailableChannelHandler{}
-	group := &service.Group{ID: 1, Name: "g", Platform: service.PlatformOpenAI, PeakRateEnabled: true, PeakStart: "08:00", PeakEnd: "10:00", PeakRateMultiplier: 1.5}
+	group := &service.Group{ID: 1, Name: "g", Platform: service.PlatformOpenAI, PriceUnit: "¥", PeakRateEnabled: true, PeakStart: "08:00", PeakEnd: "10:00", PeakRateMultiplier: 1.5}
 
 	entry := h.buildGroupEntry(context.Background(), group, []listedGroupModel{{Name: "gpt-x", Platform: service.PlatformOpenAI}}, "")
 
 	require.Nil(t, entry.Channel)
 	require.Nil(t, entry.SupportedModels[0].Pricing)
+	require.Equal(t, "¥", entry.Group.PriceUnit)
 	require.Equal(t, "08:00", entry.Group.PeakStart)
 	require.Equal(t, 1.5, entry.Group.PeakRateMultiplier)
 }
@@ -255,7 +333,7 @@ func TestUserAvailableGroupEntry_FieldWhitelist(t *testing.T) {
 	require.ElementsMatch(t, []string{"group", "channel", "supported_models"}, mapKeys(decoded))
 	group := decoded["group"].(map[string]any)
 	require.ElementsMatch(t, []string{
-		"id", "name", "platform", "subscription_type", "rate_multiplier",
+		"id", "name", "platform", "subscription_type", "rate_multiplier", "price_unit",
 		"peak_rate_enabled", "peak_start", "peak_end", "peak_rate_multiplier", "is_exclusive",
 	}, mapKeys(group))
 	channel := decoded["channel"].(map[string]any)

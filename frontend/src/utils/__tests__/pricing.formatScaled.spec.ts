@@ -22,4 +22,11 @@ describe('formatScaled', () => {
   ])('retains ordinary pricing and padding for %s', (value, scale, digits, expected) => {
     expect(formatScaled(value, scale, digits)).toBe(expected)
   })
+
+  it('uses a custom display unit without changing the amount', () => {
+    expect(formatScaled(0.000003, 1_000_000, 0, '¥')).toBe('¥3')
+    expect(formatScaled(0.5, 1, 2, '元')).toBe('元0.50')
+    // 无价格时仍返回占位符，不拼单位。
+    expect(formatScaled(null, 1, 0, '¥')).toBe('-')
+  })
 })
