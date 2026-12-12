@@ -1537,6 +1537,47 @@ func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *
 	return s.accountRepo.ListSchedulable(ctx)
 }
 
+// GroupModelCatalog 是一次请求内加载的分组可调度账号快照。
+//
+// 可用渠道页要求每次请求都直接反映账号配置（不走 /v1/models 的短缓存），因此
+// handler 在请求开始时加载一次，再按平台复用，避免每个平台重复查库。
+type GroupModelCatalog struct {
+	accounts []Account
+}
+
+// LoadGroupModelCatalog 加载分组当前可调度的账号，供需要实时模型清单的调用方
+// 使用。没有可调度账号时返回空目录而不是错误。
+func (s *GatewayService) LoadGroupModelCatalog(ctx context.Context, groupID int64) (*GroupModelCatalog, error) {
+	if s == nil || s.accountRepo == nil {
+		return &GroupModelCatalog{}, nil
+	}
+	accounts, err := s.accountRepo.ListSchedulableByGroupID(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return &GroupModelCatalog{accounts: accounts}, nil
+}
+
+// PlatformModels 返回目录中 platform 平台可列出的模型，以及该平台是否存在可
+// 调度账号。models 为 nil 表示账号没有声明模型映射（调用方应回落平台默认
+// 列表）；非 nil 的空切片表示模型清单已被账号配置显式清空。
+func (c *GroupModelCatalog) PlatformModels(platform string) ([]string, bool) {
+	if c == nil || len(c.accounts) == 0 {
+		return nil, false
+	}
+	accounts := listingAccountsForPlatform(c.accounts, platform)
+	if len(accounts) == 0 {
+		return nil, false
+	}
+	models, hasAnyMapping := modelsDeclaredByAccounts(accounts, platform)
+	if hasAnyMapping {
+		return models, true
+	}
+	return openAIDefaultListing(accounts, platform), true
+}
+
+// GetAvailableModels returns the model list for a group and platform, cached for
+// the short models-list TTL.
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
 	cacheKey := modelsListCacheKey(groupID, platform)
 	if s.modelsListCache != nil {
@@ -1555,20 +1596,55 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		return nil
 	}
 
-	// Filter by platform if specified. Mixed scheduling (a gemini group routing
-	// to antigravity accounts) is honoured here as well, so the advertised list
-	// stays in sync with what the request path can actually serve.
-	if platform != "" {
-		filtered := make([]Account, 0)
-		for _, acc := range accounts {
-			if acc.Platform == platform || mixedListingAccountAllowed(platform, &acc) {
-				filtered = append(filtered, acc)
-			}
+	accounts = listingAccountsForPlatform(accounts, platform)
+	models, hasAnyMapping := modelsDeclaredByAccounts(accounts, platform)
+
+	// If no account has model_mapping, return nil (use default)
+	if !hasAnyMapping {
+		if models := openAIDefaultListing(accounts, platform); models != nil {
+			return models
 		}
-		accounts = filtered
+		if s.modelsListCache != nil {
+			s.modelsListCache.Set(cacheKey, []string(nil), s.modelsListCacheTTL)
+			modelsListCacheStoreTotal.Add(1)
+		}
+		return nil
 	}
 
-	// Collect unique models from all accounts
+	if platform == PlatformOpenAI && len(models) == 0 {
+		// nil means "use defaults" to listing callers; an empty filtered catalog
+		// must remain authoritative instead of resurrecting retired defaults.
+		return models
+	}
+
+	if s.modelsListCache != nil {
+		s.modelsListCache.Set(cacheKey, cloneStringSlice(models), s.modelsListCacheTTL)
+		modelsListCacheStoreTotal.Add(1)
+	}
+	return cloneStringSlice(models)
+}
+
+// listingAccountsForPlatform filters accounts to those serving platform. Mixed
+// scheduling (a gemini group routing to antigravity accounts) is honoured here as
+// well, so the advertised list stays in sync with what the request path can
+// actually serve.
+func listingAccountsForPlatform(accounts []Account, platform string) []Account {
+	if platform == "" {
+		return accounts
+	}
+	filtered := make([]Account, 0, len(accounts))
+	for _, acc := range accounts {
+		if acc.Platform == platform || mixedListingAccountAllowed(platform, &acc) {
+			filtered = append(filtered, acc)
+		}
+	}
+	return filtered
+}
+
+// modelsDeclaredByAccounts collects the unique models the accounts declare for
+// platform. hasAnyMapping is false when no account declares a catalog, allowing
+// callers to fall back to platform defaults.
+func modelsDeclaredByAccounts(accounts []Account, platform string) ([]string, bool) {
 	modelSet := make(map[string]struct{})
 	hasAnyMapping := false
 
@@ -1607,22 +1683,10 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 	}
 
-	// If no account has model_mapping, return nil (use default)
-	if !hasAnyMapping && platform == PlatformOpenAI {
-		models := filterRetiredOpenAIModelIDs(accounts, openai.DefaultModelIDs())
-		if len(models) != len(openai.DefaultModels) {
-			return models
-		}
-	}
 	if !hasAnyMapping {
-		if s.modelsListCache != nil {
-			s.modelsListCache.Set(cacheKey, []string(nil), s.modelsListCacheTTL)
-			modelsListCacheStoreTotal.Add(1)
-		}
-		return nil
+		return nil, false
 	}
 
-	// Convert to slice
 	models := make([]string, 0, len(modelSet))
 	for model := range modelSet {
 		models = append(models, model)
@@ -1632,18 +1696,22 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 	if platform == PlatformOpenAI {
 		models = supplementUnmappedOpenAIModels(accounts, models)
 		models = filterRetiredOpenAIModelIDs(accounts, models)
-		// nil means "use defaults" to listing callers; an empty filtered catalog
-		// must remain authoritative instead of resurrecting retired defaults.
-		if len(models) == 0 {
-			return models
-		}
 	}
+	return models, true
+}
 
-	if s.modelsListCache != nil {
-		s.modelsListCache.Set(cacheKey, cloneStringSlice(models), s.modelsListCacheTTL)
-		modelsListCacheStoreTotal.Add(1)
+// openAIDefaultListing mirrors the historical OpenAI fallback used when no
+// account declares a mapping: retired model IDs may still narrow the defaults.
+// A nil result means "use the full platform default list".
+func openAIDefaultListing(accounts []Account, platform string) []string {
+	if platform != PlatformOpenAI {
+		return nil
 	}
-	return cloneStringSlice(models)
+	models := filterRetiredOpenAIModelIDs(accounts, openai.DefaultModelIDs())
+	if len(models) != len(openai.DefaultModels) {
+		return models
+	}
+	return nil
 }
 
 // compositeOwnershipQueryPlatforms 返回 ownership 候选扫描的平台全集。

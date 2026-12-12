@@ -190,7 +190,7 @@ func availableChannelGroupModels(ctx context.Context, gatewayService *service.Ga
 	if _, hasAccounts := lister.platform(ctx, &group.ID, platform); !hasAccounts {
 		return nil
 	}
-	names := groupListableModels(ctx, lister, group, platform)
+	names := groupListableModels(ctx, gatewayService, lister, group, platform)
 	if group.ModelAllowlistEnabled() {
 		names = group.ModelAllowlist.FilterForListing(modelListingSource(platform, names, defaultModelIDsForPlatform(platform)))
 	} else if names == nil {

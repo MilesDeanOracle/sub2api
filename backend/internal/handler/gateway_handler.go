@@ -1421,7 +1421,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	// Get available models from account configurations for the selected group platform.
-	availableModels := groupListableModels(c.Request.Context(), h.gatewayService, group, platform)
+	availableModels := groupListableModels(c.Request.Context(), h.gatewayService, gatewayGroupModelsLister(h.gatewayService), group, platform)
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
 		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
@@ -1543,12 +1543,12 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 // nil means no account declares a mapping, so callers fall back to the platform's
 // default list. An empty slice is authoritative instead (e.g. a fully retired
 // OpenAI catalog must not resurrect the defaults).
-func groupListableModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group, platform string) []string {
+func groupListableModels(ctx context.Context, gatewayService *service.GatewayService, lister groupModelsLister, group *service.Group, platform string) []string {
 	var groupID *int64
 	if group != nil {
 		groupID = &group.ID
 	}
-	availableModels := gatewayService.GetAvailableModels(ctx, groupID, platform)
+	availableModels := lister.models(ctx, groupID, platform)
 	if platform != service.PlatformAnthropic {
 		return availableModels
 	}
@@ -1576,7 +1576,7 @@ type listedGroupModel struct {
 // compositeAvailableModelsWithPlatform is compositeAvailableModels keeping each
 // model's platform. A route public ID that no account mapping contains carries the
 // composite platform itself.
-func compositeAvailableModelsWithPlatform(ctx context.Context, gatewayService *service.GatewayService, groupID *int64, endpoint string, includeSystemOne bool) []listedGroupModel {
+func compositeAvailableModelsWithPlatform(ctx context.Context, gatewayService *service.GatewayService, lister groupModelsLister, groupID *int64, endpoint string, includeSystemOne bool) []listedGroupModel {
 	if gatewayService == nil {
 		return nil
 	}
@@ -1587,7 +1587,7 @@ func compositeAvailableModelsWithPlatform(ctx context.Context, gatewayService *s
 		if platform == service.PlatformTypeSafe && !includeSystemOne {
 			continue
 		}
-		platformModels := gatewayService.GetAvailableModels(ctx, groupID, platform)
+		platformModels := lister.models(ctx, groupID, platform)
 		if len(platformModels) == 0 && (platform != service.PlatformOpenAI || platformModels == nil) {
 			// CN 供应商没有静态默认模型列表（defaultModelIDsForPlatform 的
 			// default 分支是 Claude 列表），composite 下只暴露账号映射键。
@@ -1627,7 +1627,7 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 	if h == nil {
 		return nil
 	}
-	entries := compositeAvailableModelsWithPlatform(ctx, h.gatewayService, groupID, endpoint, includeSystemOne)
+	entries := compositeAvailableModelsWithPlatform(ctx, h.gatewayService, gatewayGroupModelsLister(h.gatewayService), groupID, endpoint, includeSystemOne)
 	if entries == nil {
 		return nil
 	}
