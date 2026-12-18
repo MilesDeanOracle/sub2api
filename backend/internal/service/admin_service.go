@@ -795,6 +795,21 @@ type UserModelUsageStatView struct {
 	OutputTpsP95  *float64 `json:"output_tps_p95"`
 }
 
+type openAIVideoOptInCacheInvalidator interface {
+	InvalidateVideoOptInCache()
+}
+
+var _ openAIVideoOptInCacheInvalidator = (*OpenAIGatewayService)(nil)
+
+func (s *adminServiceImpl) invalidateOpenAIVideoOptInCache() {
+	if s == nil {
+		return
+	}
+	if invalidator, ok := s.runtimeBlocker.(openAIVideoOptInCacheInvalidator); ok && invalidator != nil {
+		invalidator.InvalidateVideoOptInCache()
+	}
+}
+
 type adminRechargeAffiliateAccruer interface {
 	AccrueInviteRebate(ctx context.Context, inviteeUserID int64, baseRechargeAmount float64) (float64, error)
 }
