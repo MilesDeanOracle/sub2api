@@ -19,7 +19,7 @@
               :title="selectedRun?.model || group?.name || ''"
             />
           </div>
-          <IqTestClearedRibbon v-if="selectedRun?.account_degraded" />
+          <IqTestClearedRibbon v-if="selectedRun?.account_degraded" top="2.75rem" />
         </div>
         <div v-else class="flex aspect-[4/3] items-center justify-center rounded-xl bg-gray-100 text-xs text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-dark-900 dark:text-dark-400 dark:ring-dark-700">
           {{ selectedLoading ? t('iqTest.loading') : t('iqTest.noArtwork') }}
