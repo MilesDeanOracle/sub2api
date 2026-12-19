@@ -9,10 +9,12 @@
 const MAX_ENTRIES = 24
 const MAX_BYTES = 8 << 20
 
-const cache = new Map<number, string>()
+export type ArtifactCacheKey = string | number
+
+const cache = new Map<ArtifactCacheKey, string>()
 
 /** Map already refreshes insertion order, so the oldest key is the LRU victim. */
-export function getCachedArtifact(id: number): string | undefined {
+export function getCachedArtifact(id: ArtifactCacheKey): string | undefined {
   const html = cache.get(id)
   if (html !== undefined) {
     cache.delete(id)
@@ -21,7 +23,7 @@ export function getCachedArtifact(id: number): string | undefined {
   return html
 }
 
-export function storeArtifact(id: number, html: string): void {
+export function storeArtifact(id: ArtifactCacheKey, html: string): void {
   if (html.length > MAX_BYTES) return
   cache.delete(id)
   cache.set(id, html)

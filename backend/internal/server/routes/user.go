@@ -15,6 +15,7 @@ func RegisterUserRoutes(
 	jwtAuth middleware.JWTAuthMiddleware,
 	auditLog middleware.AuditLogMiddleware,
 	settingService *service.SettingService,
+	iqTestService *service.IQTestService,
 	panelRateLimiter *middleware.PanelRateLimiter,
 ) {
 	authenticated := v1.Group("")
@@ -173,6 +174,15 @@ func RegisterUserRoutes(
 			monitorV2.GET("/matrix", h.ChannelMonitorV2.Matrix)
 			monitorV2.GET("/errors", h.ChannelMonitorV2.Errors)
 			monitorV2.GET("/users", h.ChannelMonitorV2.Users)
+		}
+
+		// IQ 测试：公开展示各分组定时生成的作品。
+		if h.IQTest != nil && iqTestService != nil {
+			iq := authenticated.Group("/iq-test")
+			iq.Use(middleware.IQTestFeatureGuard(iqTestService))
+			iq.GET("/overview", h.IQTest.Overview)
+			iq.GET("/targets/:id/runs", h.IQTest.TargetRuns)
+			iq.GET("/runs/:id/content", h.IQTest.RunContent)
 		}
 
 		// 鹈鹕测智：固定提示词生成单文件动画；结果只保存在浏览器。

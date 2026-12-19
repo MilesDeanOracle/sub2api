@@ -248,7 +248,59 @@ func (r *dashboardAggregationRepository) CleanupUsageLogs(ctx context.Context, c
 	if err := r.cleanupUsageLogsBatches(ctx, cutoff); err != nil {
 		return err
 	}
-	return r.SyncGroupUsageRollups(ctx, service.GroupUsageTodayStart(r.now()))
+	if err := r.SyncGroupUsageRollups(ctx, service.GroupUsageTodayStart(r.now())); err != nil {
+		return err
+	}
+	// 原始记录已删除，对应的活动入账标记不再有用；放在汇总同步之后，标记清理失败不会耽误汇总推进。
+	return r.cleanupActivityUsageIngested(ctx)
+}
+
+// activityUsageIngestedCleanupBatchSize 是每批删除的标记行数上限。
+const activityUsageIngestedCleanupBatchSize = 5000
+
+// cleanupActivityUsageIngested 删除 usage_log_id 小于当前 usage_logs 最小 id 的活动入账标记。
+//
+// activity_usage_ingested 只被 activitystore 的入账与对账查询读取，两处都以 usage_logs 为驱动表
+// （JOIN / NOT EXISTS），usage_logs 的 id 来自递增序列、不会复用；记录被保留期清理删除后，
+// 其标记不会再被读取，却会随时间无限增长。
+//
+// 只删 id 严格小于“当前存在的最小 id”的标记，因此保留期内（以及更晚写入）记录的标记都不受影响，
+// 活动入账不会重复处理。usage_logs 为空时无法判断边界，什么都不删。
+// 每批按主键（usage_log_id）顺序取一段再删除，避免长事务与大范围锁。
+func (r *dashboardAggregationRepository) cleanupActivityUsageIngested(ctx context.Context) error {
+	var minID int64
+	// 用 ORDER BY id LIMIT 1 而不是 MIN(id)：分区表上前者能用各分区的 id 索引做有序归并。
+	if err := scanSingleRow(ctx, r.sql, `SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`, nil, &minID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if minID <= 1 {
+		return nil
+	}
+	for {
+		res, err := r.sql.ExecContext(ctx, `
+			DELETE FROM activity_usage_ingested
+			WHERE usage_log_id IN (
+				SELECT usage_log_id
+				FROM activity_usage_ingested
+				WHERE usage_log_id > 0 AND usage_log_id < $1
+				ORDER BY usage_log_id ASC
+				LIMIT $2
+			)
+		`, minID, activityUsageIngestedCleanupBatchSize)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected < activityUsageIngestedCleanupBatchSize {
+			return nil
+		}
+	}
 }
 
 func (r *dashboardAggregationRepository) cleanupUsageLogsBatches(ctx context.Context, cutoff time.Time) error {

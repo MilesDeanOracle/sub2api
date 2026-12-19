@@ -182,6 +182,9 @@ func (s *PublicTransitService) UpdateGroupCacheSetting(ctx context.Context, grou
 	if err := s.settingService.settingRepo.Set(ctx, publicTransitGroupCacheSettingKey(groupID), string(value)); err != nil {
 		return PublicTransitGroupCacheSetting{}, fmt.Errorf("save public group cache floor: %w", err)
 	}
+	// The public snapshot embeds the floors and is cached for up to a minute;
+	// drop it so operators see their change right away.
+	s.InvalidateSnapshotCache()
 	return setting, nil
 }
 

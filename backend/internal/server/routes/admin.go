@@ -38,6 +38,7 @@ func RegisterAdminRoutes(
 		registerAdminComplianceRoutes(admin, h)
 
 		registerOperationsPelicanRoutes(admin, h)
+		registerIQTestAdminRoutes(admin, h)
 		registerOperationsGroupCacheRoutes(admin, h)
 
 		// 仪表盘

@@ -416,6 +416,8 @@ type PublicSettings struct {
 	// Header feature switches and community link.
 	PelicanEnabled    bool   `json:"pelican_enabled"`
 	PelicanVisibility string `json:"pelican_visibility"`
+	IQTestEnabled     bool   `json:"iq_test_enabled"`
+	IQTestVisibility  string `json:"iq_test_visibility"`
 	FeedbackEnabled   bool   `json:"feedback_enabled"`
 	QQGroupEnabled    bool   `json:"qq_group_enabled"`
 	QQGroupName       string `json:"qq_group_name"`

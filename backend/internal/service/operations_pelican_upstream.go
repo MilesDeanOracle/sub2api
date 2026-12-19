@@ -152,26 +152,13 @@ func operationsAuth(req *http.Request, a *Account, protocol, base string) {
 	a.ApplyHeaderOverrides(req.Context(), req.Header)
 }
 
-// Budget mapping is explicit and recorded, rather than forwarding OpenAI effort
-// strings as Anthropic parameters. Unknown model capability is validated upstream.
-func operationsReasoning(a *Account, protocol, model, effort string) (map[string]any, error) {
+// reasoningParamsForProtocol maps an account-independent reasoning effort to the
+// protocol-specific request parameters shared by the operations console and the
+// IQ test runner.
+func reasoningParamsForProtocol(protocol, model, effort string) (map[string]any, error) {
 	out := map[string]any{}
 	if effort == "" {
 		return out, nil
-	}
-	if m, ok := a.GetUpstreamModelMetadata(model); ok {
-		if m.Reasoning != nil && !*m.Reasoning && effort != "none" {
-			return nil, errors.New("selected model does not support reasoning")
-		}
-		if len(m.SupportedReasoningLevels) > 0 {
-			found := false
-			for _, v := range m.SupportedReasoningLevels {
-				found = found || effort == v
-			}
-			if !found {
-				return nil, errors.New("selected effort is not supported by the model")
-			}
-		}
 	}
 	switch protocol {
 	case APIProtocolChatCompletions:
@@ -209,6 +196,29 @@ func operationsReasoning(a *Account, protocol, model, effort string) (map[string
 		return nil, errors.New("unsupported upstream protocol")
 	}
 	return out, nil
+}
+
+// Budget mapping is explicit and recorded, rather than forwarding OpenAI effort
+// strings as Anthropic parameters. Unknown model capability is validated upstream.
+func operationsReasoning(a *Account, protocol, model, effort string) (map[string]any, error) {
+	if effort == "" {
+		return map[string]any{}, nil
+	}
+	if m, ok := a.GetUpstreamModelMetadata(model); ok {
+		if m.Reasoning != nil && !*m.Reasoning && effort != "none" {
+			return nil, errors.New("selected model does not support reasoning")
+		}
+		if len(m.SupportedReasoningLevels) > 0 {
+			found := false
+			for _, v := range m.SupportedReasoningLevels {
+				found = found || effort == v
+			}
+			if !found {
+				return nil, errors.New("selected effort is not supported by the model")
+			}
+		}
+	}
+	return reasoningParamsForProtocol(protocol, model, effort)
 }
 
 func (s *OperationsPelicanService) generate(ctx context.Context, a *Account, r *OperationsResult) (string, error) {

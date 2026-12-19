@@ -165,6 +165,14 @@ type SettingService struct {
 
 	channelMonitorRuntimeListenersMu sync.Mutex
 	channelMonitorRuntimeListeners   []func()
+
+	iqTestFeatureReader IQTestFeatureReader
+}
+
+// SetIQTestFeatureReader injects the IQ test feature switch reader. The setter
+// avoids a Wire dependency cycle between SettingService and IQTestService.
+func (s *SettingService) SetIQTestFeatureReader(r IQTestFeatureReader) {
+	s.iqTestFeatureReader = r
 }
 
 // DefaultPlatformQuotaSetting 单 platform 三档限额（nil = 沿用上层；0 = 显式禁用；>0 = 上限）

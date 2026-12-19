@@ -12,6 +12,7 @@ import operations from './operations'
 import operationsConsole from './operationsConsole'
 import publicTransit from './publicTransit'
 import pelican from './pelican'
+import iqTest from './iqTest'
 
 export default {
   ...feedback,
@@ -28,4 +29,5 @@ export default {
   ...misc,
   ...publicTransit,
   ...pelican,
+  ...iqTest,
 }

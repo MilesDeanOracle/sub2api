@@ -451,6 +451,8 @@ func createGroupUsageRollupTriggerTestSchema(t *testing.T, ctx context.Context, 
 	_, err = tx.ExecContext(ctx, `
 		CREATE TABLE users (id BIGINT PRIMARY KEY);
 		CREATE TABLE groups (id BIGINT PRIMARY KEY);
+		-- 与 268_activity_atomic_billing.sql 一致；保留期清理会顺带清理孤儿标记。
+		CREATE TABLE activity_usage_ingested (usage_log_id BIGINT PRIMARY KEY);
 	`+usageLogsDDL)
 	require.NoError(t, err)
 
@@ -458,6 +460,7 @@ func createGroupUsageRollupTriggerTestSchema(t *testing.T, ctx context.Context, 
 		"222_group_usage_daily_rollups.sql",
 		"223_group_usage_rollup_timezone.sql",
 		"251_group_usage_rollup_nonblocking_build.sql",
+		"273_group_usage_token_rollups.sql",
 	} {
 		migrationSQL, readErr := migrations.FS.ReadFile(migrationName)
 		require.NoError(t, readErr)

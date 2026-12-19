@@ -82,8 +82,25 @@ func expectGroupRollupRound(
 	mock.ExpectExec(`DELETE FROM usage_group_daily_rollups`).
 		WithArgs(toDriverValues(deleteArgs)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`INSERT INTO usage_group_daily_rollups`).
+	mock.ExpectExec(`(?s)INSERT INTO usage_group_daily_rollups.*input_tokens = EXCLUDED\.input_tokens.*cache_creation_tokens = EXCLUDED\.cache_creation_tokens.*cache_read_tokens = EXCLUDED\.cache_read_tokens`).
 		WithArgs(toDriverValues(append(append([]any{}, insertArgs...), register[0]))...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	// 小时 token 汇总与日桶在同一事务里重算：先清理（目标日零点 - 8 天之前 + 重算区间），再写入。
+	rowsFrom, rowsBefore, timezoneName := insertArgs[0].(time.Time), insertArgs[1].(time.Time), insertArgs[2]
+	startTime, err := service.ParseGroupUsageDate(register[0].(string))
+	if err != nil {
+		panic(err)
+	}
+	hourlyFloor := service.GroupUsageDaysBefore(rowsBefore, 8)
+	hourlyFrom := rowsFrom
+	if hourlyFloor.After(hourlyFrom) {
+		hourlyFrom = hourlyFloor
+	}
+	mock.ExpectExec(`(?s)DELETE FROM usage_group_hourly_token_rollups\s+WHERE bucket_start < \$1\s+OR \(bucket_start >= \$2 AND bucket_start < \$3\)`).
+		WithArgs(toDriverValues([]any{hourlyFloor, startTime.UTC(), rowsBefore})...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)INSERT INTO usage_group_hourly_token_rollups.*date_trunc\('hour', created_at, \$3::text\).*ON CONFLICT \(bucket_start, group_id\)`).
+		WithArgs(toDriverValues([]any{hourlyFrom, rowsBefore, timezoneName})...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
@@ -490,8 +507,72 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsExpiresWholeDaysBeforeDel
 		WithArgs(alignedCutoff, usageLogsCleanupBatchSize).
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	expectGroupRollupPrecheck(mock, service.GroupUsageDate(service.GroupUsageTodayStart(fixedNow)), "Asia/Shanghai", true)
+	expectActivityIngestedCleanup(mock, 4200, 17)
 
 	require.NoError(t, repo.CleanupUsageLogs(context.Background(), cutoff))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// expectActivityIngestedCleanup 期望一次活动入账标记清理：先取 usage_logs 最小 id，再按批删除小于它的标记。
+func expectActivityIngestedCleanup(mock sqlmock.Sqlmock, minID int64, deleted int64) {
+	mock.ExpectQuery(`SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(minID))
+	mock.ExpectExec(`(?s)DELETE FROM activity_usage_ingested.*usage_log_id > 0 AND usage_log_id < \$1.*ORDER BY usage_log_id ASC.*LIMIT \$2`).
+		WithArgs(minID, activityUsageIngestedCleanupBatchSize).
+		WillReturnResult(sqlmock.NewResult(0, deleted))
+}
+
+func TestDashboardAggregationRepositoryCleanupActivityUsageIngestedDeletesInBatches(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := newDashboardAggregationRepositoryWithSQL(db)
+
+	expectActivityIngestedCleanup(mock, 90000, activityUsageIngestedCleanupBatchSize)
+	mock.ExpectExec(`DELETE FROM activity_usage_ingested`).
+		WithArgs(int64(90000), activityUsageIngestedCleanupBatchSize).
+		WillReturnResult(sqlmock.NewResult(0, activityUsageIngestedCleanupBatchSize))
+	mock.ExpectExec(`DELETE FROM activity_usage_ingested`).
+		WithArgs(int64(90000), activityUsageIngestedCleanupBatchSize).
+		WillReturnResult(sqlmock.NewResult(0, 12))
+
+	require.NoError(t, repo.cleanupActivityUsageIngested(context.Background()))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDashboardAggregationRepositoryCleanupActivityUsageIngestedSkipsWhenUsageLogsEmpty(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := newDashboardAggregationRepositoryWithSQL(db)
+
+	mock.ExpectQuery(`SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	require.NoError(t, repo.cleanupActivityUsageIngested(context.Background()))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDashboardAggregationRepositoryCleanupActivityUsageIngestedSkipsWhenNothingBelowMinID(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := newDashboardAggregationRepositoryWithSQL(db)
+
+	mock.ExpectQuery(`SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	require.NoError(t, repo.cleanupActivityUsageIngested(context.Background()))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDashboardAggregationRepositoryCleanupActivityUsageIngestedReturnsErrors(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := newDashboardAggregationRepositoryWithSQL(db)
+
+	mock.ExpectQuery(`SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`).
+		WillReturnError(sql.ErrConnDone)
+	require.ErrorIs(t, repo.cleanupActivityUsageIngested(context.Background()), sql.ErrConnDone)
+
+	mock.ExpectQuery(`SELECT id FROM usage_logs ORDER BY id ASC LIMIT 1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(500))
+	mock.ExpectExec(`DELETE FROM activity_usage_ingested`).
+		WillReturnError(sql.ErrTxDone)
+	require.ErrorIs(t, repo.cleanupActivityUsageIngested(context.Background()), sql.ErrTxDone)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -547,6 +628,7 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsPartitionedInvalidatesRet
 		WithArgs(cutoff, usageLogsCleanupBatchSize).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	expectGroupRollupPrecheck(mock, service.GroupUsageDate(service.GroupUsageTodayStart(fixedNow)), "UTC", true)
+	expectActivityIngestedCleanup(mock, 4200, 0)
 
 	require.NoError(t, repo.CleanupUsageLogs(context.Background(), cutoff))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -616,6 +698,7 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsSkipsPartitionWhenDropLoc
 		WithArgs(cutoff, usageLogsCleanupBatchSize).
 		WillReturnResult(sqlmock.NewResult(0, 5))
 	expectGroupRollupPrecheck(mock, service.GroupUsageDate(service.GroupUsageTodayStart(fixedNow)), "Asia/Shanghai", true)
+	expectActivityIngestedCleanup(mock, 4200, 0)
 
 	require.NoError(t, repo.CleanupUsageLogs(context.Background(), cutoff))
 	require.NoError(t, mock.ExpectationsWereMet())

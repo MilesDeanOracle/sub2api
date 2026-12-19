@@ -84,6 +84,7 @@ func providePluginHostInfo(buildInfo handler.BuildInfo) service.PluginHostInfo {
 func provideCleanup(
 	activity *service.ActivityService,
 	operationsPelican *service.OperationsPelicanService,
+	iqTest *service.IQTestService,
 	entClient *ent.Client,
 	rdb *redis.Client,
 	opsMetricsCollector *service.OpsMetricsCollector,
@@ -151,6 +152,7 @@ func provideCleanup(
 		parallelSteps := []cleanupStep{
 			{"ActivityService", func() error { activity.Stop(); return nil }},
 			{"OperationsPelicanService", func() error { operationsPelican.Stop(); return nil }},
+			{"IQTestService", func() error { iqTest.Stop(); return nil }},
 			{"DigestSessionStore", func() error {
 				if digestSessions != nil {
 					digestSessions.Close()

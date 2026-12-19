@@ -8,6 +8,7 @@ import (
 // AdminHandlers contains all admin-related HTTP handlers
 type AdminHandlers struct {
 	OperationsPelican      *admin.OperationsPelicanHandler
+	IQTest                 *admin.IQTestHandler
 	Dashboard              *admin.DashboardHandler
 	User                   *admin.UserHandler
 	Group                  *admin.GroupHandler
@@ -74,6 +75,7 @@ type Handlers struct {
 	BatchImage       *BatchImageHandler
 	PublicTransit    *PublicTransitHandler
 	Pelican          *PelicanHandler
+	IQTest           *IQTestHandler
 	Feedback         *FeedbackHandler
 }
 

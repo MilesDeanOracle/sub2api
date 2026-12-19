@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -20,6 +19,13 @@ type groupUsageRollupSnapshot struct {
 	closedBefore string    // date，历史日桶的右开边界
 	retainedDate string    // retained_from 在服务端时区内的日期，历史日桶的左闭边界
 	tailStart    time.Time // 尾段（还没进日桶的那部分 usage_logs）的起点，不早于 expired_before
+
+	// hourlyCoverFrom 是小时 token 汇总可以放心读取的最早时刻：不早于保留起点日零点，
+	// 也不早于小时汇总表里实际存在的最早整点。
+	// hourlyUsable 为 false 时（水位无效、小时汇总为空、或水位落后于保留下界使 [水位, 尾段起点) 没有小时桶），
+	// 24 小时 / 7 天窗口必须整段退回查 usage_logs。
+	hourlyUsable    bool
+	hourlyCoverFrom time.Time
 }
 
 // readGroupUsageRollupSnapshot 读一次汇总水位并在 Go 侧判定有效性。
@@ -34,16 +40,18 @@ func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, t
 	var retainedFrom sql.NullTime
 	var stateTimezone sql.NullString
 	var expiredBefore sql.NullTime
+	var hourlyMin sql.NullTime
 	if err := scanSingleRow(ctx, r.sql, `
 		SELECT
 			COUNT(*),
 			MAX(closed_before)::text,
 			MAX(retained_from),
 			MAX(timezone_name),
-			MAX(expired_before)
+			MAX(expired_before),
+			(SELECT MIN(bucket_start) FROM usage_group_hourly_token_rollups)
 		FROM usage_group_rollup_state
 		WHERE id = 1
-	`, nil, &rowCount, &closedBefore, &retainedFrom, &stateTimezone, &expiredBefore); err != nil {
+	`, nil, &rowCount, &closedBefore, &retainedFrom, &stateTimezone, &expiredBefore, &hourlyMin); err != nil {
 		return groupUsageRollupSnapshot{}, fmt.Errorf("读取分组用量汇总水位: %w", err)
 	}
 
@@ -62,12 +70,13 @@ func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, t
 		return invalid, nil
 	}
 
-	tailStart, err := service.ParseGroupUsageDate(closedBefore.String)
+	closedStart, err := service.ParseGroupUsageDate(closedBefore.String)
 	if err != nil {
 		// 水位值解析不出来，按无效处理：宁可多扫一次，也不要算错钱。
 		return invalid, nil //nolint:nilerr // 与上面的 valid 判定同语义，均降级为全量重算
 	}
-	tailStart = tailStart.UTC()
+	closedStart = closedStart.UTC()
+	tailStart := closedStart
 	if tailFloor.After(tailStart) {
 		tailStart = tailFloor
 	}
@@ -75,108 +84,27 @@ func (r *usageLogRepository) readGroupUsageRollupSnapshot(ctx context.Context, t
 	if expiredDate := service.GroupUsageDate(tailFloor); expiredDate > retainedDate {
 		retainedDate = expiredDate
 	}
-	return groupUsageRollupSnapshot{
+
+	snapshot := groupUsageRollupSnapshot{
 		valid:        true,
 		closedBefore: closedBefore.String,
 		retainedDate: retainedDate,
 		tailStart:    tailStart,
-	}, nil
-}
-
-func (r *usageLogRepository) getAllGroupUsageSummaryFromRollups(ctx context.Context, todayStart time.Time) (results []usagestats.GroupUsageSummary, err error) {
-	todayStart = service.GroupUsageTodayStart(todayStart)
-	yesterdayStart := service.GroupUsageYesterdayStart(todayStart)
-	timezoneName := service.GroupUsageTimezoneName()
-	todayDate := service.GroupUsageDate(todayStart)
-	yesterdayDate := service.GroupUsageDate(yesterdayStart)
-
-	state, err := r.readGroupUsageRollupSnapshot(ctx, timezoneName, todayDate)
-	if err != nil {
-		return nil, err
 	}
-
-	// 尾段起点必须以**查询参数**的形式给进来。
-	//
-	// 此前它是在同一条 SQL 里由 state CTE 算出、再 CROSS JOIN 给 tail 用的，
-	// 于是 created_at 的下界对 planner 来说是个运行期才知道的值：既进不了
-	// index cond，也估不准选择性，只能退化成 usage_logs 全表扫。
-	// 生产实测（1721 万行 / PostgreSQL 17）：
-	//   Seq Scan on usage_logs … rows=17212870, Rows Removed by Join Filter: 17178082
-	//   Execution Time: 48720 ms
-	// 换成参数之后走 idx_usage_logs_created_at：
-	//   Index Scan … Index Cond: (created_at >= $7)
-	//   Execution Time: 34 ms
-	const query = `
-		WITH historical AS (
-			SELECT
-				rollup.group_id,
-				COALESCE(SUM(rollup.actual_cost), 0) AS actual_cost,
-				COALESCE(SUM(rollup.actual_cost) FILTER (
-					WHERE rollup.bucket_date = $3::date
-				), 0) AS yesterday_cost
-			FROM usage_group_daily_rollups rollup
-			WHERE $4::boolean
-				AND rollup.bucket_date >= $5::date
-				AND rollup.bucket_date < $6::date
-			GROUP BY rollup.group_id
-		),
-		tail AS (
-			SELECT
-				ul.group_id,
-				COALESCE(SUM(ul.actual_cost), 0) AS actual_cost,
-				COALESCE(SUM(ul.actual_cost) FILTER (WHERE ul.created_at >= $1), 0) AS today_cost,
-				COALESCE(SUM(ul.actual_cost) FILTER (
-					WHERE ul.created_at >= $2
-						AND ul.created_at < $1
-				), 0) AS yesterday_cost
-			FROM usage_logs ul
-			WHERE ul.created_at >= $7
-			GROUP BY ul.group_id
-		)
-		SELECT
-			g.id AS group_id,
-			COALESCE(historical.actual_cost, 0) + COALESCE(tail.actual_cost, 0) AS total_cost,
-			COALESCE(tail.today_cost, 0) AS today_cost,
-			COALESCE(historical.yesterday_cost, 0) + COALESCE(tail.yesterday_cost, 0) AS yesterday_cost
-		FROM groups g
-		LEFT JOIN historical ON historical.group_id = g.id
-		LEFT JOIN tail ON tail.group_id = g.id
-		ORDER BY g.id
-	`
-
-	rows, err := r.sql.QueryContext(
-		ctx,
-		query,
-		todayStart,
-		yesterdayStart,
-		yesterdayDate,
-		state.valid,
-		state.retainedDate,
-		state.closedBefore,
-		state.tailStart,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil && err == nil {
-			err = closeErr
-			results = nil
+	// 小时桶只覆盖 [保留起点日零点, 水位日零点)：
+	//   - 小时汇总表为空（回填未完成）时没有可读的小时桶；
+	//   - 尾段起点被保留下界推到水位之后时，[水位, 尾段起点) 没有小时桶，不能读。
+	if hourlyMin.Valid && !tailStart.After(closedStart) {
+		retainedStart, err := service.ParseGroupUsageDate(retainedDate)
+		if err == nil {
+			snapshot.hourlyUsable = true
+			snapshot.hourlyCoverFrom = retainedStart.UTC()
+			if hourlyMin.Time.After(snapshot.hourlyCoverFrom) {
+				snapshot.hourlyCoverFrom = hourlyMin.Time.UTC()
+			}
 		}
-	}()
-
-	results = make([]usagestats.GroupUsageSummary, 0)
-	for rows.Next() {
-		var row usagestats.GroupUsageSummary
-		if err := rows.Scan(&row.GroupID, &row.TotalCost, &row.TodayCost, &row.YesterdayCost); err != nil {
-			return nil, err
-		}
-		results = append(results, row)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return results, nil
+	return snapshot, nil
 }
 
 const (
@@ -189,8 +117,13 @@ const (
 
 var errGroupUsageRollupBuildPreempted = errors.New("分组用量汇总重建登记已被替换")
 
+// groupUsageHourlyTokenRetentionDays 是小时 token 汇总的保留天数（相对目标日零点）。
+// 滚动窗口最长 7 天，多留 1 天使窗口起点始终落在小时汇总的覆盖范围内。
+const groupUsageHourlyTokenRetentionDays = 8
+
 // groupUsageRollupBuildPlan 是一轮日桶重建：用 [rowsFrom, rowsBefore) 的 usage_logs
 // 重算 [startDate, targetDate) 的日桶，并清理 retainedDate 之前的日桶。
+// 同一轮里小时 token 汇总按相同的源区间重算 [startTime, targetDate)，并清理 hourlyFloor 之前的小时桶。
 type groupUsageRollupBuildPlan struct {
 	startDate    string
 	targetDate   string
@@ -198,6 +131,10 @@ type groupUsageRollupBuildPlan struct {
 	rowsFrom     time.Time
 	rowsBefore   time.Time
 	timezoneName string
+	// startTime 是 startDate 在服务端时区的零点（UTC），小时桶重算区间的左端。
+	startTime time.Time
+	// hourlyFloor 是 目标日零点 - 8 天（本地自然日零点，UTC），早于它的小时桶会被清理且不再重算。
+	hourlyFloor time.Time
 }
 
 // groupUsageRollupTxRunner 在一个事务里执行 fn。
@@ -431,6 +368,8 @@ func beginGroupUsageRollupBuild(ctx context.Context, q sqlExecutor, todayStart t
 		rowsFrom:     rowsFrom,
 		rowsBefore:   todayStart.UTC(),
 		timezoneName: timezoneName,
+		startTime:    startTime.UTC(),
+		hourlyFloor:  service.GroupUsageDaysBefore(todayStart, groupUsageHourlyTokenRetentionDays),
 	}, nil
 }
 
@@ -459,12 +398,23 @@ func buildGroupUsageRollups(ctx context.Context, q sqlExecutor, plan *groupUsage
 		return fmt.Errorf("清理分组用量日桶: %w", err)
 	}
 
+	// token 三列与 actual_cost 一并汇总。
+	// 前提：usage_logs 的 token 列只在插入时写入，之后不再修改（写入 SQL 均为 ON CONFLICT DO NOTHING）。
+	// 因此无需修改 usage_logs 上的失效触发器（它只监听 created_at / group_id / actual_cost 与插入、删除）；
+	// 如果以后手工修改了历史 token，需要把水位 closed_before 重置到受影响日期以触发重算。
 	if _, err := q.ExecContext(ctx, `
-		INSERT INTO usage_group_daily_rollups (bucket_date, group_id, actual_cost, computed_at)
+		INSERT INTO usage_group_daily_rollups (
+			bucket_date, group_id, actual_cost,
+			input_tokens, cache_creation_tokens, cache_read_tokens,
+			computed_at
+		)
 		SELECT
 			(created_at AT TIME ZONE $3::text)::date AS bucket_date,
 			group_id,
 			COALESCE(SUM(actual_cost), 0) AS actual_cost,
+			COALESCE(SUM(input_tokens), 0) AS input_tokens,
+			COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
+			COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
 			NOW()
 		FROM usage_logs
 		WHERE group_id IS NOT NULL
@@ -475,9 +425,65 @@ func buildGroupUsageRollups(ctx context.Context, q sqlExecutor, plan *groupUsage
 		ON CONFLICT (bucket_date, group_id)
 		DO UPDATE SET
 			actual_cost = EXCLUDED.actual_cost,
+			input_tokens = EXCLUDED.input_tokens,
+			cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+			cache_read_tokens = EXCLUDED.cache_read_tokens,
 			computed_at = EXCLUDED.computed_at
 	`, plan.rowsFrom, plan.rowsBefore, plan.timezoneName, plan.startDate); err != nil {
 		return fmt.Errorf("重建分组用量日桶: %w", err)
+	}
+
+	return buildGroupUsageHourlyTokenRollups(ctx, q, plan)
+}
+
+// buildGroupUsageHourlyTokenRollups 在日桶重建的同一事务里重算小时 token 汇总，
+// 供公开快照与分组页的 24 小时 / 7 天滚动窗口使用。
+//
+//   - 按服务端时区整点分桶（date_trunc('hour', created_at, tz)），整点边界与日水位对齐；
+//   - 与日桶同样“先删后写”：删除 [startTime, rowsBefore) 的旧小时桶后，
+//     按 [max(rowsFrom, hourlyFloor), rowsBefore) 重写；
+//   - 同时清理 hourlyFloor（目标日零点 - 8 天）之前的小时桶，只保留最近 8 天。
+//
+// 与日桶相同，依赖“usage_logs token 列只插入不修改”的前提，不涉及也不需要修改 usage_logs 上的触发器。
+func buildGroupUsageHourlyTokenRollups(ctx context.Context, q sqlExecutor, plan *groupUsageRollupBuildPlan) error {
+	if _, err := q.ExecContext(ctx, `
+		DELETE FROM usage_group_hourly_token_rollups
+		WHERE bucket_start < $1
+			OR (bucket_start >= $2 AND bucket_start < $3)
+	`, plan.hourlyFloor, plan.startTime, plan.rowsBefore); err != nil {
+		return fmt.Errorf("清理分组 token 小时桶: %w", err)
+	}
+
+	hourlyFrom := plan.rowsFrom
+	if plan.hourlyFloor.After(hourlyFrom) {
+		hourlyFrom = plan.hourlyFloor
+	}
+	if _, err := q.ExecContext(ctx, `
+		INSERT INTO usage_group_hourly_token_rollups (
+			bucket_start, group_id,
+			input_tokens, cache_creation_tokens, cache_read_tokens,
+			computed_at
+		)
+		SELECT
+			date_trunc('hour', created_at, $3::text) AS bucket_start,
+			group_id,
+			COALESCE(SUM(input_tokens), 0) AS input_tokens,
+			COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
+			COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+			NOW()
+		FROM usage_logs
+		WHERE group_id IS NOT NULL
+			AND created_at >= $1
+			AND created_at < $2
+		GROUP BY 1, 2
+		ON CONFLICT (bucket_start, group_id)
+		DO UPDATE SET
+			input_tokens = EXCLUDED.input_tokens,
+			cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+			cache_read_tokens = EXCLUDED.cache_read_tokens,
+			computed_at = EXCLUDED.computed_at
+	`, hourlyFrom, plan.rowsBefore, plan.timezoneName); err != nil {
+		return fmt.Errorf("重建分组 token 小时桶: %w", err)
 	}
 	return nil
 }

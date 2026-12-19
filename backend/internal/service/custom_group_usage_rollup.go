@@ -31,6 +31,25 @@ func GroupUsageYesterdayStart(at time.Time) time.Time {
 	return GroupUsageTodayStart(GroupUsageTodayStart(at).Add(-12 * time.Hour))
 }
 
+// GroupUsageDaysBefore 返回 todayStart（本地自然日起点）之前 days 个本地日历日的 UTC 起点。
+func GroupUsageDaysBefore(todayStart time.Time, days int) time.Time {
+	// 以目标日正午为锚点，避免夏令时造成的 ±1 小时偏差跨日。
+	return GroupUsageTodayStart(todayStart.Add(-time.Duration(days) * 24 * time.Hour).Add(12 * time.Hour))
+}
+
+// GroupUsageCeilHour 返回不早于 at 的、服务端配置时区内的整点（UTC 表示）。
+// 与 PostgreSQL date_trunc('hour', ts, tz) 的分桶边界一致，半小时偏移时区的整点落在 :30（UTC）。
+func GroupUsageCeilHour(at time.Time) time.Time {
+	local := at.In(appTimezone.Location())
+	intoHour := time.Duration(local.Minute())*time.Minute +
+		time.Duration(local.Second())*time.Second +
+		time.Duration(local.Nanosecond())
+	if intoHour == 0 {
+		return at.UTC()
+	}
+	return at.Add(time.Hour - intoHour).UTC()
+}
+
 // GroupUsageDate 返回指定时刻在服务端配置时区内的日期。
 func GroupUsageDate(at time.Time) string {
 	return at.In(appTimezone.Location()).Format(groupUsageDateFormat)

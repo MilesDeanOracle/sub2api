@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"golang.org/x/sync/singleflight"
 )
 
 // TrendDataPoint represents a single point in trend data
@@ -718,42 +720,82 @@ func (r *usageLogRepository) GetUserBreakdownStats(ctx context.Context, startTim
 	return results, nil
 }
 
+// groupUsageSummaryFlightTimeout 限定合并后共享查询的最长执行时间。
+// 共享查询不随首个调用方的取消而中止，否则一个客户端断开会让其余等待者都拿到取消错误。
+const groupUsageSummaryFlightTimeout = 2 * time.Minute
+
+// doGroupUsageFlight 用 singleflight 合并相同 key 的并发查询：同一时刻只有一个调用真正访问数据库，
+// 其余调用共享结果（包括错误）。它不缓存：查询返回后，下一次调用会重新查询，因此不会产生过期数据。
+// 每个调用方拿到的都是结果切片的副本，避免调用方修改切片影响其他请求。
+// 调用方自己的 ctx 取消时，只让自己提前返回，不影响共享查询。
+func doGroupUsageFlight[T any](
+	ctx context.Context,
+	group *singleflight.Group,
+	key string,
+	load func(ctx context.Context) ([]T, error),
+) ([]T, error) {
+	ch := group.DoChan(key, func() (any, error) {
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupUsageSummaryFlightTimeout)
+		defer cancel()
+		return load(flightCtx)
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		rows, _ := res.Val.([]T)
+		if rows == nil {
+			return nil, nil
+		}
+		out := make([]T, len(rows))
+		copy(out, rows)
+		return out, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // GetAllGroupUsageSummary 返回所有分组在服务端配置时区内的今日、昨日与当前保留记录累计金额，
 // 并叠加滚动窗口的缓存读写指标（供公开快照 / 管理端摘要展示）。
-// TODO(perf): 缓存指标直查 usage_logs，当行数超过 ~1M 时考虑引入短期缓存或预聚合表。
+//
+// token 指标与费用一样走“日汇总 + 小时汇总 + 尾段”，不再扫描 usage_logs 全表。
+// 并发的相同查询（时间参数按秒截断后相同）会被合并为一次数据库查询。
 func (r *usageLogRepository) GetAllGroupUsageSummary(ctx context.Context, todayStart, since24h, since7d time.Time) ([]usagestats.GroupUsageSummary, error) {
-	results, err := r.getAllGroupUsageSummaryFromRollups(ctx, todayStart)
-	if err != nil {
-		return nil, err
-	}
-
-	cacheRows, err := r.getGroupCacheTokenTotals(ctx, todayStart, since24h, since7d)
-	if err != nil {
-		return nil, err
-	}
-	for i := range results {
-		window, ok := cacheRows[results[i].GroupID]
-		if !ok {
-			continue
+	key := fmt.Sprintf("all:%d:%d:%d", todayStart.Unix(), since24h.Unix(), since7d.Unix())
+	return doGroupUsageFlight(ctx, &r.groupUsageFlight, key, func(ctx context.Context) ([]usagestats.GroupUsageSummary, error) {
+		rows, err := r.queryGroupUsageSummaries(ctx, todayStart, since24h, since7d)
+		if err != nil {
+			return nil, err
 		}
-		results[i].TodayInputTokens = window.today.inputTokens
-		results[i].TodayCacheCreationTokens = window.today.cacheCreationTokens
-		results[i].TodayCacheReadTokens = window.today.cacheReadTokens
-		results[i].TodayCacheHitRate = cacheHitRate(window.today.inputTokens, window.today.cacheCreationTokens, window.today.cacheReadTokens)
-		results[i].Last24hInputTokens = window.last24h.inputTokens
-		results[i].Last24hCacheCreationTokens = window.last24h.cacheCreationTokens
-		results[i].Last24hCacheReadTokens = window.last24h.cacheReadTokens
-		results[i].Last24hCacheHitRate = cacheHitRate(window.last24h.inputTokens, window.last24h.cacheCreationTokens, window.last24h.cacheReadTokens)
-		results[i].Last7dInputTokens = window.last7d.inputTokens
-		results[i].Last7dCacheCreationTokens = window.last7d.cacheCreationTokens
-		results[i].Last7dCacheReadTokens = window.last7d.cacheReadTokens
-		results[i].Last7dCacheHitRate = cacheHitRate(window.last7d.inputTokens, window.last7d.cacheCreationTokens, window.last7d.cacheReadTokens)
-		results[i].TotalInputTokens = window.total.inputTokens
-		results[i].TotalCacheCreationTokens = window.total.cacheCreationTokens
-		results[i].TotalCacheReadTokens = window.total.cacheReadTokens
-		results[i].TotalCacheHitRate = cacheHitRate(window.total.inputTokens, window.total.cacheCreationTokens, window.total.cacheReadTokens)
-	}
-	return results, nil
+		results := make([]usagestats.GroupUsageSummary, 0, len(rows))
+		for _, row := range rows {
+			tokens := row.tokens
+			results = append(results, usagestats.GroupUsageSummary{
+				GroupID:                    row.groupID,
+				TodayCost:                  row.todayCost,
+				YesterdayCost:              row.yesterdayCost,
+				TotalCost:                  row.totalCost,
+				TodayInputTokens:           tokens.today.inputTokens,
+				TodayCacheCreationTokens:   tokens.today.cacheCreationTokens,
+				TodayCacheReadTokens:       tokens.today.cacheReadTokens,
+				TodayCacheHitRate:          cacheHitRate(tokens.today.inputTokens, tokens.today.cacheCreationTokens, tokens.today.cacheReadTokens),
+				Last24hInputTokens:         tokens.last24h.inputTokens,
+				Last24hCacheCreationTokens: tokens.last24h.cacheCreationTokens,
+				Last24hCacheReadTokens:     tokens.last24h.cacheReadTokens,
+				Last24hCacheHitRate:        cacheHitRate(tokens.last24h.inputTokens, tokens.last24h.cacheCreationTokens, tokens.last24h.cacheReadTokens),
+				Last7dInputTokens:          tokens.last7d.inputTokens,
+				Last7dCacheCreationTokens:  tokens.last7d.cacheCreationTokens,
+				Last7dCacheReadTokens:      tokens.last7d.cacheReadTokens,
+				Last7dCacheHitRate:         cacheHitRate(tokens.last7d.inputTokens, tokens.last7d.cacheCreationTokens, tokens.last7d.cacheReadTokens),
+				TotalInputTokens:           tokens.total.inputTokens,
+				TotalCacheCreationTokens:   tokens.total.cacheCreationTokens,
+				TotalCacheReadTokens:       tokens.total.cacheReadTokens,
+				TotalCacheHitRate:          cacheHitRate(tokens.total.inputTokens, tokens.total.cacheCreationTokens, tokens.total.cacheReadTokens),
+			})
+		}
+		return results, nil
+	})
 }
 
 type groupCacheTokenWindow struct {
@@ -769,112 +811,291 @@ type groupCacheTokenTotals struct {
 	total   groupCacheTokenWindow
 }
 
-// getGroupCacheTokenTotals 一次查询拉取各分组的今日 / 24h / 7d / 全量缓存 token 聚合。
-func (r *usageLogRepository) getGroupCacheTokenTotals(ctx context.Context, todayStart, since24h, since7d time.Time) (map[int64]groupCacheTokenTotals, error) {
-	const query = `
-		SELECT
-			ul.group_id,
-			COALESCE(SUM(ul.input_tokens), 0) AS total_input_tokens,
-			COALESCE(SUM(ul.cache_creation_tokens), 0) AS total_cache_creation_tokens,
-			COALESCE(SUM(ul.cache_read_tokens), 0) AS total_cache_read_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.input_tokens ELSE 0 END), 0) AS today_input_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.cache_creation_tokens ELSE 0 END), 0) AS today_cache_creation_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.cache_read_tokens ELSE 0 END), 0) AS today_cache_read_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.input_tokens ELSE 0 END), 0) AS last_24h_input_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.cache_creation_tokens ELSE 0 END), 0) AS last_24h_cache_creation_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.cache_read_tokens ELSE 0 END), 0) AS last_24h_cache_read_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $3 THEN ul.input_tokens ELSE 0 END), 0) AS last_7d_input_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $3 THEN ul.cache_creation_tokens ELSE 0 END), 0) AS last_7d_cache_creation_tokens,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $3 THEN ul.cache_read_tokens ELSE 0 END), 0) AS last_7d_cache_read_tokens
-		FROM usage_logs ul
-		GROUP BY ul.group_id
-	`
-	rows, err := r.sql.QueryContext(ctx, query, todayStart, since24h, since7d)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	out := make(map[int64]groupCacheTokenTotals)
-	for rows.Next() {
-		var groupID int64
-		var totals groupCacheTokenTotals
-		if err := rows.Scan(
-			&groupID,
-			&totals.total.inputTokens,
-			&totals.total.cacheCreationTokens,
-			&totals.total.cacheReadTokens,
-			&totals.today.inputTokens,
-			&totals.today.cacheCreationTokens,
-			&totals.today.cacheReadTokens,
-			&totals.last24h.inputTokens,
-			&totals.last24h.cacheCreationTokens,
-			&totals.last24h.cacheReadTokens,
-			&totals.last7d.inputTokens,
-			&totals.last7d.cacheCreationTokens,
-			&totals.last7d.cacheReadTokens,
-		); err != nil {
-			return nil, err
-		}
-		out[groupID] = totals
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+// groupUsageSummaryRow 是一个分组的费用与 token 汇总。
+type groupUsageSummaryRow struct {
+	groupID       int64
+	totalCost     float64
+	todayCost     float64
+	yesterdayCost float64
+	tokens        groupCacheTokenTotals
 }
 
-// GetGroupCacheUsageSummary returns rolling cache usage windows for every group.
-func (r *usageLogRepository) GetGroupCacheUsageSummary(ctx context.Context, since24h, since7d time.Time) ([]usagestats.GroupCacheUsageSummary, error) {
-	query := `
-		SELECT
-			g.id AS group_id,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.input_tokens ELSE 0 END), 0) AS input_24h,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.cache_creation_tokens ELSE 0 END), 0) AS cache_creation_24h,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $1 THEN ul.cache_read_tokens ELSE 0 END), 0) AS cache_read_24h,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.input_tokens ELSE 0 END), 0) AS input_7d,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.cache_creation_tokens ELSE 0 END), 0) AS cache_creation_7d,
-			COALESCE(SUM(CASE WHEN ul.created_at >= $2 THEN ul.cache_read_tokens ELSE 0 END), 0) AS cache_read_7d,
-			COALESCE(SUM(ul.input_tokens), 0) AS input_total,
-			COALESCE(SUM(ul.cache_creation_tokens), 0) AS cache_creation_total,
-			COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_total
-		FROM groups g
-		LEFT JOIN usage_logs ul ON ul.group_id = g.id
-		GROUP BY g.id
-	`
+// groupUsageEmptyTime 用来表示“空区间”：[epoch, epoch) 不会匹配任何记录。
+var groupUsageEmptyTime = time.Unix(0, 0).UTC()
 
-	rows, err := r.sql.QueryContext(ctx, query, since24h, since7d)
+// groupTokenWindowPlan 描述一个滚动窗口（since 至今）里，位于尾段之前的那部分该从哪里读：
+//   - [headFrom, headTo)：直接读 usage_logs（开头不足一小时的部分，或小时汇总覆盖不到时的整段）；
+//   - [hourlyFrom, hourlyTo)：读小时汇总。
+//
+// 尾段（created_at >= tailStart）统一由尾段扫描负责，三者互不重叠。空区间用 [epoch, epoch) 表示。
+type groupTokenWindowPlan struct {
+	headFrom, headTo     time.Time
+	hourlyFrom, hourlyTo time.Time
+}
+
+// planGroupTokenWindow 计算一个滚动窗口的读取区间。
+//
+//   - since >= tailStart：窗口完全落在尾段内，不读小时汇总也不读头部；
+//   - 小时汇总能覆盖窗口起点后的整点（向上取整到整点 >= hourlyCoverFrom）：
+//     头部只读 [since, 整点)，最多一小时的数据；中间读小时汇总 [整点, tailStart)；
+//   - 否则（回填未完成、窗口超过小时汇总保留期、水位无效等）整段退回 usage_logs：[since, tailStart)。
+func planGroupTokenWindow(since time.Time, state groupUsageRollupSnapshot) groupTokenWindowPlan {
+	plan := groupTokenWindowPlan{
+		headFrom: groupUsageEmptyTime, headTo: groupUsageEmptyTime,
+		hourlyFrom: groupUsageEmptyTime, hourlyTo: groupUsageEmptyTime,
+	}
+	since = since.UTC()
+	if !since.Before(state.tailStart) {
+		return plan
+	}
+	if state.valid && state.hourlyUsable {
+		boundary := service.GroupUsageCeilHour(since)
+		if !boundary.Before(state.hourlyCoverFrom) {
+			if boundary.After(state.tailStart) {
+				boundary = state.tailStart
+			}
+			plan.headFrom, plan.headTo = since, boundary
+			plan.hourlyFrom, plan.hourlyTo = boundary, state.tailStart
+			return plan
+		}
+	}
+	plan.headFrom, plan.headTo = since, state.tailStart
+	return plan
+}
+
+// queryGroupUsageSummaries 读一次汇总水位，并用一条查询返回各分组的费用与 token 汇总。
+//
+//   - 累计     = 日汇总 [retainedDate, closedBefore) + 尾段 [tailStart, now)
+//   - 今日     = 尾段中 created_at >= todayStart 的部分
+//   - 24h / 7d = 头部（usage_logs，不足一小时的部分）+ 小时汇总（整点）+ 尾段中 created_at >= since 的部分
+//
+// 水位无效时历史日桶与小时汇总都不参与，尾段起点回到保留下界，等价于整段查 usage_logs。
+// 费用和 token 共用同一次尾段扫描。保持 FROM groups LEFT JOIN 语义：没有用量的分组返回 0。
+//
+// 前提：usage_logs 的 token 列只在插入时写入，之后不再修改（写入 SQL 均为 ON CONFLICT DO NOTHING），
+// 因此失效触发器无需监听 token 列。
+func (r *usageLogRepository) queryGroupUsageSummaries(ctx context.Context, todayStart, since24h, since7d time.Time) (results []groupUsageSummaryRow, err error) {
+	todayStart = service.GroupUsageTodayStart(todayStart)
+	yesterdayStart := service.GroupUsageYesterdayStart(todayStart)
+	timezoneName := service.GroupUsageTimezoneName()
+	todayDate := service.GroupUsageDate(todayStart)
+	yesterdayDate := service.GroupUsageDate(yesterdayStart)
+	since24h = since24h.UTC()
+	since7d = since7d.UTC()
+
+	state, err := r.readGroupUsageRollupSnapshot(ctx, timezoneName, todayDate)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	window24h := planGroupTokenWindow(since24h, state)
+	window7d := planGroupTokenWindow(since7d, state)
 
-	var results []usagestats.GroupCacheUsageSummary
+	// 所有时间边界（尾段起点、各区间端点）都必须以**查询参数**的形式给进来。
+	//
+	// 此前尾段起点是在同一条 SQL 里由 state CTE 算出、再 CROSS JOIN 给 tail 用的，
+	// 于是 created_at 的下界对 planner 来说是个运行期才知道的值：既进不了
+	// index cond，也估不准选择性，只能退化成 usage_logs 全表扫。
+	// 生产实测（1721 万行 / PostgreSQL 17）：
+	//   Seq Scan on usage_logs … rows=17212870, Rows Removed by Join Filter: 17178082
+	//   Execution Time: 48720 ms
+	// 换成参数之后走 idx_usage_logs_created_at：
+	//   Index Scan … Index Cond: (created_at >= $7)
+	//   Execution Time: 34 ms
+	const query = `
+		WITH historical AS (
+			SELECT
+				rollup.group_id,
+				COALESCE(SUM(rollup.actual_cost), 0) AS actual_cost,
+				COALESCE(SUM(rollup.actual_cost) FILTER (
+					WHERE rollup.bucket_date = $3::date
+				), 0) AS yesterday_cost,
+				COALESCE(SUM(rollup.input_tokens), 0) AS input_tokens,
+				COALESCE(SUM(rollup.cache_creation_tokens), 0) AS cache_creation_tokens,
+				COALESCE(SUM(rollup.cache_read_tokens), 0) AS cache_read_tokens
+			FROM usage_group_daily_rollups rollup
+			WHERE $4::boolean
+				AND rollup.bucket_date >= $5::date
+				AND rollup.bucket_date < $6::date
+			GROUP BY rollup.group_id
+		),
+		tail AS (
+			SELECT
+				ul.group_id,
+				COALESCE(SUM(ul.actual_cost), 0) AS actual_cost,
+				COALESCE(SUM(ul.actual_cost) FILTER (WHERE ul.created_at >= $1), 0) AS today_cost,
+				COALESCE(SUM(ul.actual_cost) FILTER (
+					WHERE ul.created_at >= $2
+						AND ul.created_at < $1
+				), 0) AS yesterday_cost,
+				COALESCE(SUM(ul.input_tokens), 0) AS total_input_tokens,
+				COALESCE(SUM(ul.cache_creation_tokens), 0) AS total_cache_creation_tokens,
+				COALESCE(SUM(ul.cache_read_tokens), 0) AS total_cache_read_tokens,
+				COALESCE(SUM(ul.input_tokens) FILTER (WHERE ul.created_at >= $1), 0) AS today_input_tokens,
+				COALESCE(SUM(ul.cache_creation_tokens) FILTER (WHERE ul.created_at >= $1), 0) AS today_cache_creation_tokens,
+				COALESCE(SUM(ul.cache_read_tokens) FILTER (WHERE ul.created_at >= $1), 0) AS today_cache_read_tokens,
+				COALESCE(SUM(ul.input_tokens) FILTER (WHERE ul.created_at >= $8), 0) AS last_24h_input_tokens,
+				COALESCE(SUM(ul.cache_creation_tokens) FILTER (WHERE ul.created_at >= $8), 0) AS last_24h_cache_creation_tokens,
+				COALESCE(SUM(ul.cache_read_tokens) FILTER (WHERE ul.created_at >= $8), 0) AS last_24h_cache_read_tokens,
+				COALESCE(SUM(ul.input_tokens) FILTER (WHERE ul.created_at >= $9), 0) AS last_7d_input_tokens,
+				COALESCE(SUM(ul.cache_creation_tokens) FILTER (WHERE ul.created_at >= $9), 0) AS last_7d_cache_creation_tokens,
+				COALESCE(SUM(ul.cache_read_tokens) FILTER (WHERE ul.created_at >= $9), 0) AS last_7d_cache_read_tokens
+			FROM usage_logs ul
+			WHERE ul.created_at >= $7
+			GROUP BY ul.group_id
+		),
+		hourly AS (
+			SELECT
+				hr.group_id,
+				COALESCE(SUM(hr.input_tokens) FILTER (WHERE hr.bucket_start >= $10 AND hr.bucket_start < $11), 0) AS last_24h_input_tokens,
+				COALESCE(SUM(hr.cache_creation_tokens) FILTER (WHERE hr.bucket_start >= $10 AND hr.bucket_start < $11), 0) AS last_24h_cache_creation_tokens,
+				COALESCE(SUM(hr.cache_read_tokens) FILTER (WHERE hr.bucket_start >= $10 AND hr.bucket_start < $11), 0) AS last_24h_cache_read_tokens,
+				COALESCE(SUM(hr.input_tokens) FILTER (WHERE hr.bucket_start >= $12 AND hr.bucket_start < $13), 0) AS last_7d_input_tokens,
+				COALESCE(SUM(hr.cache_creation_tokens) FILTER (WHERE hr.bucket_start >= $12 AND hr.bucket_start < $13), 0) AS last_7d_cache_creation_tokens,
+				COALESCE(SUM(hr.cache_read_tokens) FILTER (WHERE hr.bucket_start >= $12 AND hr.bucket_start < $13), 0) AS last_7d_cache_read_tokens
+			FROM usage_group_hourly_token_rollups hr
+			WHERE (hr.bucket_start >= $10 AND hr.bucket_start < $11)
+				OR (hr.bucket_start >= $12 AND hr.bucket_start < $13)
+			GROUP BY hr.group_id
+		),
+		head AS (
+			SELECT
+				hd.group_id,
+				COALESCE(SUM(hd.input_tokens) FILTER (WHERE hd.created_at >= $14 AND hd.created_at < $15), 0) AS last_24h_input_tokens,
+				COALESCE(SUM(hd.cache_creation_tokens) FILTER (WHERE hd.created_at >= $14 AND hd.created_at < $15), 0) AS last_24h_cache_creation_tokens,
+				COALESCE(SUM(hd.cache_read_tokens) FILTER (WHERE hd.created_at >= $14 AND hd.created_at < $15), 0) AS last_24h_cache_read_tokens,
+				COALESCE(SUM(hd.input_tokens) FILTER (WHERE hd.created_at >= $16 AND hd.created_at < $17), 0) AS last_7d_input_tokens,
+				COALESCE(SUM(hd.cache_creation_tokens) FILTER (WHERE hd.created_at >= $16 AND hd.created_at < $17), 0) AS last_7d_cache_creation_tokens,
+				COALESCE(SUM(hd.cache_read_tokens) FILTER (WHERE hd.created_at >= $16 AND hd.created_at < $17), 0) AS last_7d_cache_read_tokens
+			FROM usage_logs hd
+			WHERE (hd.created_at >= $14 AND hd.created_at < $15)
+				OR (hd.created_at >= $16 AND hd.created_at < $17)
+			GROUP BY hd.group_id
+		)
+		SELECT
+			g.id AS group_id,
+			COALESCE(historical.actual_cost, 0) + COALESCE(tail.actual_cost, 0) AS total_cost,
+			COALESCE(tail.today_cost, 0) AS today_cost,
+			COALESCE(historical.yesterday_cost, 0) + COALESCE(tail.yesterday_cost, 0) AS yesterday_cost,
+			(COALESCE(historical.input_tokens, 0) + COALESCE(tail.total_input_tokens, 0))::bigint AS total_input_tokens,
+			(COALESCE(historical.cache_creation_tokens, 0) + COALESCE(tail.total_cache_creation_tokens, 0))::bigint AS total_cache_creation_tokens,
+			(COALESCE(historical.cache_read_tokens, 0) + COALESCE(tail.total_cache_read_tokens, 0))::bigint AS total_cache_read_tokens,
+			COALESCE(tail.today_input_tokens, 0)::bigint AS today_input_tokens,
+			COALESCE(tail.today_cache_creation_tokens, 0)::bigint AS today_cache_creation_tokens,
+			COALESCE(tail.today_cache_read_tokens, 0)::bigint AS today_cache_read_tokens,
+			(COALESCE(tail.last_24h_input_tokens, 0) + COALESCE(hourly.last_24h_input_tokens, 0) + COALESCE(head.last_24h_input_tokens, 0))::bigint AS last_24h_input_tokens,
+			(COALESCE(tail.last_24h_cache_creation_tokens, 0) + COALESCE(hourly.last_24h_cache_creation_tokens, 0) + COALESCE(head.last_24h_cache_creation_tokens, 0))::bigint AS last_24h_cache_creation_tokens,
+			(COALESCE(tail.last_24h_cache_read_tokens, 0) + COALESCE(hourly.last_24h_cache_read_tokens, 0) + COALESCE(head.last_24h_cache_read_tokens, 0))::bigint AS last_24h_cache_read_tokens,
+			(COALESCE(tail.last_7d_input_tokens, 0) + COALESCE(hourly.last_7d_input_tokens, 0) + COALESCE(head.last_7d_input_tokens, 0))::bigint AS last_7d_input_tokens,
+			(COALESCE(tail.last_7d_cache_creation_tokens, 0) + COALESCE(hourly.last_7d_cache_creation_tokens, 0) + COALESCE(head.last_7d_cache_creation_tokens, 0))::bigint AS last_7d_cache_creation_tokens,
+			(COALESCE(tail.last_7d_cache_read_tokens, 0) + COALESCE(hourly.last_7d_cache_read_tokens, 0) + COALESCE(head.last_7d_cache_read_tokens, 0))::bigint AS last_7d_cache_read_tokens
+		FROM groups g
+		LEFT JOIN historical ON historical.group_id = g.id
+		LEFT JOIN tail ON tail.group_id = g.id
+		LEFT JOIN hourly ON hourly.group_id = g.id
+		LEFT JOIN head ON head.group_id = g.id
+		ORDER BY g.id
+	`
+
+	rows, err := r.sql.QueryContext(
+		ctx,
+		query,
+		todayStart,
+		yesterdayStart,
+		yesterdayDate,
+		state.valid,
+		state.retainedDate,
+		state.closedBefore,
+		state.tailStart,
+		since24h,
+		since7d,
+		window24h.hourlyFrom,
+		window24h.hourlyTo,
+		window7d.hourlyFrom,
+		window7d.hourlyTo,
+		window24h.headFrom,
+		window24h.headTo,
+		window7d.headFrom,
+		window7d.headTo,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			err = closeErr
+			results = nil
+		}
+	}()
+
+	results = make([]groupUsageSummaryRow, 0)
 	for rows.Next() {
-		var row usagestats.GroupCacheUsageSummary
+		var row groupUsageSummaryRow
 		if err := rows.Scan(
-			&row.GroupID,
-			&row.Last24h.InputTokens,
-			&row.Last24h.CacheCreationTokens,
-			&row.Last24h.CacheReadTokens,
-			&row.Last7d.InputTokens,
-			&row.Last7d.CacheCreationTokens,
-			&row.Last7d.CacheReadTokens,
-			&row.Total.InputTokens,
-			&row.Total.CacheCreationTokens,
-			&row.Total.CacheReadTokens,
+			&row.groupID,
+			&row.totalCost,
+			&row.todayCost,
+			&row.yesterdayCost,
+			&row.tokens.total.inputTokens,
+			&row.tokens.total.cacheCreationTokens,
+			&row.tokens.total.cacheReadTokens,
+			&row.tokens.today.inputTokens,
+			&row.tokens.today.cacheCreationTokens,
+			&row.tokens.today.cacheReadTokens,
+			&row.tokens.last24h.inputTokens,
+			&row.tokens.last24h.cacheCreationTokens,
+			&row.tokens.last24h.cacheReadTokens,
+			&row.tokens.last7d.inputTokens,
+			&row.tokens.last7d.cacheCreationTokens,
+			&row.tokens.last7d.cacheReadTokens,
 		); err != nil {
 			return nil, err
 		}
-		row.Last24h.CacheHitRate = cacheHitRate(row.Last24h.InputTokens, row.Last24h.CacheCreationTokens, row.Last24h.CacheReadTokens)
-		row.Last7d.CacheHitRate = cacheHitRate(row.Last7d.InputTokens, row.Last7d.CacheCreationTokens, row.Last7d.CacheReadTokens)
-		row.Total.CacheHitRate = cacheHitRate(row.Total.InputTokens, row.Total.CacheCreationTokens, row.Total.CacheReadTokens)
 		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return results, nil
+}
+
+// GetGroupCacheUsageSummary returns rolling cache usage windows for every group.
+//
+// 与 GetAllGroupUsageSummary 共用同一套“日汇总 + 小时汇总 + 尾段”读取逻辑；
+// 并发的相同查询（时间参数按秒截断后相同）会被合并为一次数据库查询。
+func (r *usageLogRepository) GetGroupCacheUsageSummary(ctx context.Context, since24h, since7d time.Time) ([]usagestats.GroupCacheUsageSummary, error) {
+	key := fmt.Sprintf("cache:%d:%d", since24h.Unix(), since7d.Unix())
+	return doGroupUsageFlight(ctx, &r.groupUsageFlight, key, func(ctx context.Context) ([]usagestats.GroupCacheUsageSummary, error) {
+		// 滚动窗口以“当前时刻”为终点：since24h 即 now-24h。今日起点只用于校验水位是否在未来。
+		rows, err := r.queryGroupUsageSummaries(ctx, since24h.Add(24*time.Hour), since24h, since7d)
+		if err != nil {
+			return nil, err
+		}
+		var results []usagestats.GroupCacheUsageSummary
+		for _, row := range rows {
+			var item usagestats.GroupCacheUsageSummary
+			item.GroupID = row.groupID
+			item.Last24h = usagestats.GroupCacheUsageWindow{
+				InputTokens:         row.tokens.last24h.inputTokens,
+				CacheCreationTokens: row.tokens.last24h.cacheCreationTokens,
+				CacheReadTokens:     row.tokens.last24h.cacheReadTokens,
+			}
+			item.Last7d = usagestats.GroupCacheUsageWindow{
+				InputTokens:         row.tokens.last7d.inputTokens,
+				CacheCreationTokens: row.tokens.last7d.cacheCreationTokens,
+				CacheReadTokens:     row.tokens.last7d.cacheReadTokens,
+			}
+			item.Total = usagestats.GroupCacheUsageWindow{
+				InputTokens:         row.tokens.total.inputTokens,
+				CacheCreationTokens: row.tokens.total.cacheCreationTokens,
+				CacheReadTokens:     row.tokens.total.cacheReadTokens,
+			}
+			item.Last24h.CacheHitRate = cacheHitRate(item.Last24h.InputTokens, item.Last24h.CacheCreationTokens, item.Last24h.CacheReadTokens)
+			item.Last7d.CacheHitRate = cacheHitRate(item.Last7d.InputTokens, item.Last7d.CacheCreationTokens, item.Last7d.CacheReadTokens)
+			item.Total.CacheHitRate = cacheHitRate(item.Total.InputTokens, item.Total.CacheCreationTokens, item.Total.CacheReadTokens)
+			results = append(results, item)
+		}
+		return results, nil
+	})
 }
 
 func cacheHitRate(inputTokens, cacheCreationTokens, cacheReadTokens int64) float64 {

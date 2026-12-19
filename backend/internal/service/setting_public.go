@@ -316,6 +316,14 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		balanceLowNotifyThreshold = v
 	}
 
+	iqTestEnabled, iqTestVisibility := false, "admin"
+	if s.iqTestFeatureReader != nil {
+		iqTestEnabled, iqTestVisibility = s.iqTestFeatureReader.IQTestFeature(ctx)
+		if iqTestVisibility != "all" {
+			iqTestVisibility = "admin"
+		}
+	}
+
 	return &PublicSettings{
 		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                  emailVerifyEnabled,
@@ -384,6 +392,8 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 
 		PelicanEnabled:    !isFalseSettingValue(settings[SettingKeyPelicanEnabled]),
 		PelicanVisibility: normalizePelicanVisibility(settings[SettingKeyPelicanVisibility]),
+		IQTestEnabled:     iqTestEnabled,
+		IQTestVisibility:  iqTestVisibility,
 		FeedbackEnabled:   !isFalseSettingValue(settings[SettingKeyFeedbackEnabled]),
 		QQGroupEnabled:    !isFalseSettingValue(settings[SettingKeyQQGroupEnabled]),
 		QQGroupName:       s.getStringOrDefault(settings, SettingKeyQQGroupName, DefaultQQGroupName),
@@ -666,6 +676,8 @@ type PublicSettingsInjectionPayload struct {
 	ChannelMonitorShowQuota       bool   `json:"channel_monitor_show_quota"`
 	PelicanEnabled                bool   `json:"pelican_enabled"`
 	PelicanVisibility             string `json:"pelican_visibility"`
+	IQTestEnabled                 bool   `json:"iq_test_enabled"`
+	IQTestVisibility              string `json:"iq_test_visibility"`
 	FeedbackEnabled               bool   `json:"feedback_enabled"`
 	QQGroupEnabled                bool   `json:"qq_group_enabled"`
 	QQGroupName                   string `json:"qq_group_name"`
@@ -760,6 +772,8 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
 		PelicanEnabled:                       settings.PelicanEnabled,
 		PelicanVisibility:                    settings.PelicanVisibility,
+		IQTestEnabled:                        settings.IQTestEnabled,
+		IQTestVisibility:                     settings.IQTestVisibility,
 		FeedbackEnabled:                      settings.FeedbackEnabled,
 		QQGroupEnabled:                       settings.QQGroupEnabled,
 		QQGroupName:                          settings.QQGroupName,

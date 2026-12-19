@@ -1,6 +1,6 @@
 <template>
   <div ref="shellRef" class="pelican-preview" :class="{ 'pelican-preview-embedded': embedded }">
-    <div class="pelican-preview-toolbar">
+    <div v-if="showToolbar" class="pelican-preview-toolbar">
       <div v-if="!embedded" class="text-xs text-gray-500 dark:text-dark-400">
         {{ t('pelican.play') }}
       </div>
@@ -17,7 +17,7 @@
       </div>
     </div>
 
-    <div v-if="prepared" ref="stageRef" class="pelican-preview-stage" :class="{ 'pelican-preview-fitted': fitContent }">
+    <div v-if="prepared" ref="stageRef" class="pelican-preview-stage" :class="{ 'pelican-preview-fitted': fitContent }" :style="stageStyle">
       <iframe
         v-if="!fitContent || stageReady"
         :key="frameKey"
@@ -49,11 +49,14 @@ const props = withDefaults(
     allowNewTab?: boolean
     embedded?: boolean
     fitContent?: boolean
+    aspectRatio?: string
+    showToolbar?: boolean
   }>(),
-  { title: 'Pelican animation', allowNewTab: true, embedded: false, fitContent: false }
+  { title: 'Pelican animation', allowNewTab: true, embedded: false, fitContent: false, aspectRatio: '16 / 10', showToolbar: true }
 )
 
 const { t } = useI18n()
+const stageStyle = computed<CSSProperties>(() => ({ '--pelican-aspect-ratio': props.aspectRatio } as CSSProperties))
 const shellRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const stageSize = ref({ width: 0, height: 0 })
@@ -71,9 +74,19 @@ const prepared = computed(() =>
   props.html ? prepareArtifactDocument(props.html, scriptNonce.value, props.fitContent) : ''
 )
 
+function parseAspectRatio(value: string): number {
+  const parts = value.split('/').map(part => Number(part.trim()))
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0] > 0 && parts[1] > 0) {
+    return parts[0] / parts[1]
+  }
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : 16 / 10
+}
+
 const frameStyle = computed<CSSProperties | undefined>(() => {
   if (!props.fitContent) return undefined
-  const width = 1280, height = 800
+  const width = 1280
+  const height = Math.round(width / parseAspectRatio(props.aspectRatio))
   const scale = Math.min(stageSize.value.width / width, stageSize.value.height / height) || 0
   return { width: `${width}px`, height: `${height}px`, transform: `translate(-50%, -50%) scale(${scale})` }
 })
@@ -184,7 +197,7 @@ function openNewTab(): void {
 .pelican-preview-stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: var(--pelican-aspect-ratio, 16 / 10);
   max-height: 70vh;
   overflow: hidden;
   border: 1px solid rgb(229 231 235);

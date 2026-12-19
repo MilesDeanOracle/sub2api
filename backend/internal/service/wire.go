@@ -867,6 +867,7 @@ func ProvideAPIKeyService(
 var ProviderSet = wire.NewSet(
 	ProvideActivityService,
 	ProvideOperationsPelicanService,
+	ProvideIQTestService,
 	NewFeedbackService,
 	// Core services
 	ProvideAuthService,

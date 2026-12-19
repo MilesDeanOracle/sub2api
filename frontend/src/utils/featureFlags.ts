@@ -95,6 +95,7 @@ function defineFlag<K extends keyof PublicSettings>(
  */
 export const FeatureFlags = {
   pelican: defineFlag({ key: 'pelican_enabled', mode: 'opt-out', label: 'Pelican Test' }),
+  iqTest: defineFlag({ key: 'iq_test_enabled', mode: 'opt-in', label: 'IQ Test' }),
   feedback: defineFlag({ key: 'feedback_enabled', mode: 'opt-out', label: 'Feedback' }),
   qqGroup: defineFlag({ key: 'qq_group_enabled', mode: 'opt-out', label: 'Technical Community' }),
   channelMonitor: defineFlag({
@@ -155,6 +156,12 @@ export type RegisteredFeatureFlag = keyof typeof FeatureFlags
 export function isPelicanVisible(settings: Partial<PublicSettings> | null | undefined, isAdmin: boolean): boolean {
   return resolveFeatureFlag(settings, FeatureFlags.pelican) &&
     (!settings?.pelican_visibility || settings.pelican_visibility === 'all' || isAdmin)
+}
+
+export function isIqTestVisible(settings: Partial<PublicSettings> | null | undefined, isAdmin: boolean): boolean {
+  // visibility defaults to admin when omitted.
+  return resolveFeatureFlag(settings, FeatureFlags.iqTest) &&
+    (settings?.iq_test_visibility === 'all' || isAdmin)
 }
 
 /**

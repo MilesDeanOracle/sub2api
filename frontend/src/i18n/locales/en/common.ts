@@ -167,6 +167,8 @@ export default {
     announcements: 'Announcements',
     apiKeys: 'API Keys',
     pelican: 'IQ Test',
+    iqTest: 'IQ Test',
+    iqTestAdmin: 'IQ Test Management',
     qqGroup: 'Community',
     qqGroupLinkMissing: 'The group link has not been configured yet. Please contact the administrator.',
     batchImage: 'Batch Images',

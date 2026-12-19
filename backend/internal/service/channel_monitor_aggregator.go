@@ -157,6 +157,77 @@ func (s *ChannelMonitorService) GetUserDetail(ctx context.Context, id int64) (*U
 	}, nil
 }
 
+// GetUserDetails 是 GetUserDetail 的批量版本：一次取多个监控的基本信息、各模型最新结果与 7/15/30 天可用率。
+//
+// 查询次数固定为 5 次（enabled 监控 1 次 + latest 1 次 + 三个窗口各 1 次），与监控数量无关；
+// 逐个调用 GetUserDetail 则是每个监控 5 次。
+// 返回 map：已停用或不存在的监控不出现在结果里（等价于 GetUserDetail 返回 ErrChannelMonitorNotFound
+// 时由调用方跳过）；任何一次底层查询出错都返回错误，与 GetUserDetail 的失败语义一致。
+// 单个监控的结果与 GetUserDetail 完全相同（同一个 mergeModelDetails 组装）。
+func (s *ChannelMonitorService) GetUserDetails(ctx context.Context, ids []int64) (map[int64]*UserMonitorDetail, error) {
+	out := make(map[int64]*UserMonitorDetail, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	wanted := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		wanted[id] = struct{}{}
+	}
+
+	enabled, err := s.repo.ListEnabled(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list enabled monitors: %w", err)
+	}
+	monitors := make([]*ChannelMonitor, 0, len(wanted))
+	monitorIDs := make([]int64, 0, len(wanted))
+	for _, m := range enabled {
+		if m == nil || !m.Enabled {
+			continue
+		}
+		if _, ok := wanted[m.ID]; !ok {
+			continue
+		}
+		monitors = append(monitors, m)
+		monitorIDs = append(monitorIDs, m.ID)
+	}
+	if len(monitors) == 0 {
+		return out, nil
+	}
+
+	latestMap, err := s.repo.ListLatestForMonitorIDs(ctx, monitorIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list latest per model: %w", err)
+	}
+	// windows -> monitorID -> model -> availability
+	availByWindow := make(map[int]map[int64]map[string]*ChannelMonitorAvailability, 3)
+	for _, w := range []int{monitorAvailability7Days, monitorAvailability15Days, monitorAvailability30Days} {
+		rowsByMonitor, err := s.repo.ComputeAvailabilityForMonitors(ctx, monitorIDs, w)
+		if err != nil {
+			return nil, fmt.Errorf("compute availability %dd: %w", w, err)
+		}
+		byMonitor := make(map[int64]map[string]*ChannelMonitorAvailability, len(rowsByMonitor))
+		for id, rows := range rowsByMonitor {
+			byMonitor[id] = indexAvailabilityByModel(rows)
+		}
+		availByWindow[w] = byMonitor
+	}
+
+	for _, m := range monitors {
+		availMap := make(map[int]map[string]*ChannelMonitorAvailability, len(availByWindow))
+		for w, byMonitor := range availByWindow {
+			availMap[w] = byMonitor[m.ID] // 缺失时为 nil map，读取安全
+		}
+		out[m.ID] = &UserMonitorDetail{
+			ID:        m.ID,
+			Name:      m.Name,
+			Provider:  m.Provider,
+			GroupName: m.GroupName,
+			Models:    mergeModelDetails(m, latestMap[m.ID], availMap),
+		}
+	}
+	return out, nil
+}
+
 // collectAvailabilityWindows 一次性查询 7/15/30 天三个窗口，按模型组织。
 func (s *ChannelMonitorService) collectAvailabilityWindows(ctx context.Context, monitorID int64) (map[int]map[string]*ChannelMonitorAvailability, error) {
 	out := make(map[int]map[string]*ChannelMonitorAvailability, 3)

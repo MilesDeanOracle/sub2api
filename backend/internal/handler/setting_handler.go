@@ -114,6 +114,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 
 		PelicanEnabled:           settings.PelicanEnabled,
 		PelicanVisibility:        settings.PelicanVisibility,
+		IQTestEnabled:            settings.IQTestEnabled,
+		IQTestVisibility:         settings.IQTestVisibility,
 		FeedbackEnabled:          settings.FeedbackEnabled,
 		QQGroupEnabled:           settings.QQGroupEnabled,
 		QQGroupName:              settings.QQGroupName,

@@ -49,6 +49,7 @@ func ProvideAdminHandlers(
 	complianceHandler *admin.ComplianceHandler,
 	auditLogHandler *admin.AuditLogHandler,
 	accountMaintenanceHandler *admin.AccountMaintenanceHandler,
+	iqTestHandler *admin.IQTestHandler,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
 	ollamaCloudUsage *service.OllamaCloudUsageService,
 	opencodeGoUsage *service.OpenCodeGoUsageService,
@@ -60,6 +61,7 @@ func ProvideAdminHandlers(
 	accountHandler.SetClaudeResetCreditService(claudeResetCredits)
 	return &AdminHandlers{
 		OperationsPelican:      operationsPelican,
+		IQTest:                 iqTestHandler,
 		Dashboard:              dashboardHandler,
 		User:                   userHandler,
 		Group:                  groupHandler,
@@ -213,6 +215,7 @@ func ProvideHandlers(
 	publicTransitHandler *PublicTransitHandler,
 	pelicanHandler *PelicanHandler,
 	feedbackHandler *FeedbackHandler,
+	iqTestHandler *IQTestHandler,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
@@ -243,6 +246,7 @@ func ProvideHandlers(
 		BatchImage:       batchImageHandler,
 		PublicTransit:    publicTransitHandler,
 		Pelican:          pelicanHandler,
+		IQTest:           iqTestHandler,
 		Feedback:         feedbackHandler,
 	}
 }
@@ -250,6 +254,7 @@ func ProvideHandlers(
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
 	admin.NewOperationsPelicanHandler,
+	admin.NewIQTestHandler,
 	// Top-level handlers
 	NewActivityHandler,
 	NewAuthHandler,
@@ -275,6 +280,7 @@ var ProviderSet = wire.NewSet(
 	ProvideBatchImageHandler,
 	NewPublicTransitHandler,
 	NewPelicanHandler,
+	NewIQTestHandler,
 	NewFeedbackHandler,
 
 	// Admin handlers

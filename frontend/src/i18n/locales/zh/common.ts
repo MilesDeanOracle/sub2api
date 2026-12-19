@@ -167,6 +167,8 @@ export default {
     announcements: '公告',
     apiKeys: 'API 密钥',
     pelican: '测智商',
+    iqTest: 'IQ 测试',
+    iqTestAdmin: 'IQ 测试管理',
     qqGroup: '交流群',
     qqGroupLinkMissing: '群链接尚未配置，请联系管理员。',
     batchImage: '批量生图',

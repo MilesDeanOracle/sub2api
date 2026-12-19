@@ -278,6 +278,8 @@ export interface PublicSettings {
   channel_monitor_hide_user_ranking?: boolean
   pelican_enabled?: boolean
   pelican_visibility?: 'all' | 'admin'
+  iq_test_enabled?: boolean
+  iq_test_visibility?: 'all' | 'admin'
   feedback_enabled?: boolean
   qq_group_enabled?: boolean
   qq_group_name?: string

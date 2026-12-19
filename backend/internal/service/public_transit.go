@@ -30,6 +30,15 @@ type PublicTransitService struct {
 	paymentConfig  *PaymentConfigService
 	groupRepo      GroupRepository
 	usageRepo      UsageLogRepository
+
+	// snapshotCache keeps the public snapshot for publicTransitSnapshotTTL so that
+	// however often the public endpoint is hit, the database is queried at most
+	// once per TTL. The operations console (AdminGroupCache) bypasses it.
+	snapshotCache publicTransitSnapshotCache
+	// snapshotBuilder and snapshotClock are test seams; nil means the real
+	// builder and time.Now.
+	snapshotBuilder func(ctx context.Context, baseURL string, runtime PublicTransitRuntime) (*PublicTransitSnapshot, error)
+	snapshotClock   func() time.Time
 }
 
 func NewPublicTransitService(
@@ -298,11 +307,54 @@ func (s *PublicTransitService) Discovery(ctx context.Context, baseURL string) (*
 	return payload, nil
 }
 
+// Snapshot returns the public snapshot, served from a 60 second in-process cache
+// (matching the `Cache-Control: public, max-age=60` header of the endpoint).
+//
+//   - The switch is read on every call and only successful results are cached, so
+//     turning the public snapshot off takes effect immediately.
+//   - The cache key contains baseURL (the snapshot embeds links built from it) and
+//     the page switch, so toggling the page is visible immediately as well.
+//   - Concurrent misses are coalesced, so the instant a cached entry expires does
+//     not let a burst of requests through to the database.
+//   - UpdateGroupCacheSetting clears the cache.
+//
+// The returned snapshot is shared between callers and must be treated as read-only.
 func (s *PublicTransitService) Snapshot(ctx context.Context, baseURL string) (*PublicTransitSnapshot, error) {
-	if !s.Enabled(ctx) {
-		return nil, infraerrors.NotFound("PUBLIC_TRANSIT_DISABLED", "public transit snapshot is disabled")
+	if s == nil || s.settingService == nil {
+		return nil, publicTransitDisabledError()
+	}
+	runtime := s.settingService.GetPublicTransitRuntime(ctx)
+	if !runtime.APIEnabled {
+		return nil, publicTransitDisabledError()
 	}
 
+	build := s.buildSnapshot
+	if s.snapshotBuilder != nil {
+		build = s.snapshotBuilder
+	}
+	now := time.Now
+	if s.snapshotClock != nil {
+		now = s.snapshotClock
+	}
+	key := fmt.Sprintf("%s\x00page=%t", baseURL, runtime.PageEnabled)
+	return s.snapshotCache.load(ctx, key, now, func(ctx context.Context) (*PublicTransitSnapshot, error) {
+		return build(ctx, baseURL, runtime)
+	})
+}
+
+// InvalidateSnapshotCache drops every cached snapshot; the next call rebuilds it.
+func (s *PublicTransitService) InvalidateSnapshotCache() {
+	if s == nil {
+		return
+	}
+	s.snapshotCache.invalidate()
+}
+
+func publicTransitDisabledError() error {
+	return infraerrors.NotFound("PUBLIC_TRANSIT_DISABLED", "public transit snapshot is disabled")
+}
+
+func (s *PublicTransitService) buildSnapshot(ctx context.Context, baseURL string, runtime PublicTransitRuntime) (*PublicTransitSnapshot, error) {
 	publicSettings, err := s.settingService.GetPublicSettings(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load public settings: %w", err)
@@ -324,7 +376,6 @@ func (s *PublicTransitService) Snapshot(ctx context.Context, baseURL string) (*P
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	runtime := s.settingService.GetPublicTransitRuntime(ctx)
 
 	groups, err := s.publicTransitGroups(ctx, entries)
 	if err != nil {
@@ -707,18 +758,15 @@ func publicCacheUsageWindow(period string, src usagestats.GroupCacheUsageWindow)
 }
 
 func (s *PublicTransitService) publicMonitorDetails(ctx context.Context, views []*UserMonitorView) (map[int64]*UserMonitorDetail, error) {
-	out := make(map[int64]*UserMonitorDetail, len(views))
+	ids := make([]int64, 0, len(views))
 	for _, v := range views {
 		if v == nil || v.ID <= 0 {
 			continue
 		}
-		detail, err := s.monitorService.GetUserDetail(ctx, v.ID)
-		if err != nil {
-			return nil, err
-		}
-		out[v.ID] = detail
+		ids = append(ids, v.ID)
 	}
-	return out, nil
+	// 批量读取：固定几次查询，而不是每个监控 5 次。已停用的监控不会出现在结果里，调用方按“无详情”处理。
+	return s.monitorService.GetUserDetails(ctx, ids)
 }
 
 func buildPublicTransitMonitors(views []*UserMonitorView, details map[int64]*UserMonitorDetail) []PublicTransitMonitor {
