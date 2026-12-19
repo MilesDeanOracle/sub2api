@@ -282,6 +282,24 @@ ensure_pnpm() {
     log "pnpm 安装完成：$(pnpm -v)"
 }
 
+ensure_localhost() {
+    if command -v getent >/dev/null 2>&1; then
+        getent hosts localhost >/dev/null 2>&1 && return 0
+    elif grep -Eq '^[[:space:]]*(127\.0\.0\.1|::1)[[:space:]]+([^#]*[[:space:]])?localhost([[:space:]]|$)' /etc/hosts 2>/dev/null; then
+        return 0
+    fi
+    log '修复 localhost 解析：向 /etc/hosts 添加映射'
+    if ! grep -Eq '^[[:space:]]*127\.0\.0\.1[[:space:]].*localhost([[:space:]]|$)' /etc/hosts 2>/dev/null; then
+        printf '127.0.0.1 localhost\n' | as_root tee -a /etc/hosts >/dev/null
+    fi
+    if ! grep -Eq '^[[:space:]]*::1[[:space:]].*localhost([[:space:]]|$)' /etc/hosts 2>/dev/null; then
+        printf '::1 localhost ip6-localhost ip6-loopback\n' | as_root tee -a /etc/hosts >/dev/null
+    fi
+    if command -v getent >/dev/null 2>&1 && ! getent hosts localhost >/dev/null 2>&1; then
+        warn 'localhost 仍无法解析，请检查 /etc/nsswitch.conf 的 hosts 配置'
+    fi
+}
+
 ensure_frontend_deps() {
     if [ -f frontend/node_modules/.modules.yaml ] && [ -d frontend/node_modules/.bin ]; then
         return 0
@@ -297,5 +315,6 @@ ensure_go
 configure_go_env
 ensure_node
 ensure_pnpm
+ensure_localhost
 ensure_frontend_deps
 log "构建环境就绪：$(go version | awk '{print $3}') / node $(node -v) / pnpm $(pnpm -v)"
