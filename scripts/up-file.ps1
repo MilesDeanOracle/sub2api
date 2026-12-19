@@ -11,9 +11,12 @@ param($TarPath, $TargetHost)
 $ErrorActionPreference = 'Stop'
 
 # ===== 可按需修改的配置（与 scripts/build-docker.ps1 保持一致） =====
-$ServerHost = '154.51.40.64'   # 远端服务器地址
-$SshPort    = '9922'           # 远端 SSH 端口
+$ServerHost = '43.254.164.2'   # 远端服务器地址
+$SshPort    = '22'             # 远端 SSH 端口
 $RemoteDir  = '/data/docker-img' # 远端镜像存放目录
+# 上传走代理：SSH 本身不支持 HTTP 代理，经 nc 的 HTTP CONNECT 隧道转发；置空则直连
+$ProxyHost  = '127.0.0.1'      # 代理地址
+$ProxyPort  = '7897'           # 代理端口
 # ============================
 
 # 0. 可选参数：-TargetHost host=地址:端口（Makefile 传入），指定后按输入的地址和 SSH 端口上传。
@@ -83,9 +86,18 @@ Write-Host ''
 Write-Host "==> 目标位置：${SshUser}@${ServerHost}:$RemoteDir/$TarName"
 Write-Host ''
 
-# 4. 上传：ssh 建目录 + scp 上传（各提示一次密码）
-Write-Host "==> 在服务器上创建目录 $RemoteDir（会提示输入密码）"
-& $sshExe -p $SshPort -o 'StrictHostKeyChecking=accept-new' "${SshUser}@${ServerHost}" "mkdir -p $RemoteDir"
+# 4. 上传：ssh 建目录 + scp 上传（各提示一次密码，均经代理建立 SSH 连接）
+$sshProxyArgs = @()
+if ($ProxyHost -and $ProxyPort) {
+    $ncExe = (Get-Command nc -ErrorAction SilentlyContinue).Source
+    if (-not $ncExe) {
+        Write-Host '错误：未找到 nc 命令，无法经代理建立 SSH 连接'
+        exit 1
+    }
+    $sshProxyArgs = @('-o', "ProxyCommand=$ncExe -X connect -x ${ProxyHost}:${ProxyPort} %h %p")
+}
+Write-Host "==> 在服务器上创建目录 $RemoteDir（经代理 ${ProxyHost}:${ProxyPort}，会提示输入密码）"
+& $sshExe -p $SshPort @sshProxyArgs -o 'StrictHostKeyChecking=accept-new' "${SshUser}@${ServerHost}" "mkdir -p $RemoteDir"
 if ($LASTEXITCODE -ne 0) {
     Write-Host '错误：创建远端目录失败（请检查用户名/密码，或对该目录是否有写权限）'
     exit 1
@@ -93,7 +105,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ''
 Write-Host "==> 上传 $TarName -> ${SshUser}@${ServerHost}:$RemoteDir/（会提示输入密码）"
-& $scpExe -P $SshPort $TarItem.FullName "${SshUser}@${ServerHost}:${RemoteDir}/"
+& $scpExe -P $SshPort @sshProxyArgs $TarItem.FullName "${SshUser}@${ServerHost}:${RemoteDir}/"
 if ($LASTEXITCODE -ne 0) {
     Write-Host '错误：上传失败'
     exit 1

@@ -11,9 +11,12 @@
 set -euo pipefail
 
 # ===== 可按需修改的配置（与 scripts/build-docker.sh 保持一致） =====
-SERVER_HOST='154.51.40.64'      # 远端服务器地址
-SSH_PORT='9922'                 # 远端 SSH 端口
+SERVER_HOST='43.254.164.2'      # 远端服务器地址
+SSH_PORT='22'                   # 远端 SSH 端口
 REMOTE_DIR='/data/docker-img'   # 远端镜像存放目录
+# 上传走代理：SSH 本身不支持 HTTP 代理，经 nc 的 HTTP CONNECT 隧道转发；置空则直连
+PROXY_HOST='127.0.0.1'          # 代理地址
+PROXY_PORT='7897'               # 代理端口
 # ============================
 
 # 0. 可选参数 2：host=地址:端口（Makefile 经环境变量 UP_FILE_HOST 传入，直接调用也可作第 2 个参数）。
@@ -67,13 +70,21 @@ fi
 echo "==> 目标位置：${SSH_USER}@${SERVER_HOST}:${REMOTE_DIR}/${TAR_NAME}"
 echo ""
 
-# 3. 上传：ssh 建目录 + scp 上传（各提示一次密码）
-echo "==> 在服务器上创建目录 ${REMOTE_DIR}（会提示输入密码）"
-ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=accept-new "${SSH_USER}@${SERVER_HOST}" "mkdir -p ${REMOTE_DIR}"
+# 3. 上传：ssh 建目录 + scp 上传（各提示一次密码，均经代理建立 SSH 连接）
+SSH_PROXY_OPT=()
+if [ -n "${PROXY_HOST}" ] && [ -n "${PROXY_PORT}" ]; then
+    if ! command -v nc >/dev/null 2>&1; then
+        echo '错误：未找到 nc 命令，无法经代理建立 SSH 连接'
+        exit 1
+    fi
+    SSH_PROXY_OPT=(-o "ProxyCommand=nc -X connect -x ${PROXY_HOST}:${PROXY_PORT} %h %p")
+fi
+echo "==> 在服务器上创建目录 ${REMOTE_DIR}（经代理 ${PROXY_HOST}:${PROXY_PORT}，会提示输入密码）"
+ssh "${SSH_PROXY_OPT[@]}" -p "${SSH_PORT}" -o StrictHostKeyChecking=accept-new "${SSH_USER}@${SERVER_HOST}" "mkdir -p ${REMOTE_DIR}"
 
 echo ""
 echo "==> 上传 ${TAR_NAME} -> ${SSH_USER}@${SERVER_HOST}:${REMOTE_DIR}/（会提示输入密码）"
-scp -P "${SSH_PORT}" "$TAR_PATH" "${SSH_USER}@${SERVER_HOST}:${REMOTE_DIR}/"
+scp "${SSH_PROXY_OPT[@]}" -P "${SSH_PORT}" "$TAR_PATH" "${SSH_USER}@${SERVER_HOST}:${REMOTE_DIR}/"
 
 echo ""
 echo '==> 完成！可在服务器上加载镜像：'
