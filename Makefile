@@ -126,9 +126,12 @@ ensure-env: ## 检查构建环境（Go/Node/pnpm/前端依赖），缺失时自�
 	@bash scripts/ensure-build-env.sh
 endif
 
-build: ensure-env ## 检查并自动安装构建环境后编译前后端（后端 + 前端）
-	@$(MAKE) build-backend
-	@$(MAKE) build-frontend
+ifneq ($(OS),Windows_NT)
+build: ## 用 Docker 构建镜像 sub2api:<版本号>（当前主机架构，不导出/不上传）
+	@bash scripts/build-image.sh
+else
+build: build-backend build-frontend ## 编译前后端（后端 + 前端）
+endif
 
 build-backend: ## 编译后端（复用 backend/Makefile）
 	@$(MAKE) -C backend build
