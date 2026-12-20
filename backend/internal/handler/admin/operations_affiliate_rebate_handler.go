@@ -70,6 +70,7 @@ type saveAffiliateRebateConversionRuleRequest struct {
 	Enabled            *bool    `json:"enabled" binding:"required"`
 	ConversionPercent  *float64 `json:"conversion_percent" binding:"required"`
 	ProbabilityPercent *float64 `json:"probability_percent" binding:"required"`
+	ThresholdAmount    *float64 `json:"threshold_amount" binding:"required"`
 }
 
 // SaveRule PUT /api/v1/admin/operations/affiliate-rebate/rules/:user_id
@@ -88,6 +89,7 @@ func (h *OperationsAffiliateRebateHandler) SaveRule(c *gin.Context) {
 		Enabled:            *req.Enabled,
 		ConversionPercent:  *req.ConversionPercent,
 		ProbabilityPercent: *req.ProbabilityPercent,
+		ThresholdAmount:    *req.ThresholdAmount,
 	}, operationsActor(c))
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -114,6 +116,7 @@ type simulateAffiliateRebateConversionRequest struct {
 	UserID             int64    `json:"user_id"`
 	ConversionPercent  *float64 `json:"conversion_percent" binding:"required"`
 	ProbabilityPercent *float64 `json:"probability_percent" binding:"required"`
+	ThresholdAmount    *float64 `json:"threshold_amount" binding:"required"`
 	Count              *int     `json:"count" binding:"required"`
 }
 
@@ -128,6 +131,7 @@ func (h *OperationsAffiliateRebateHandler) Simulate(c *gin.Context) {
 		UserID:             req.UserID,
 		ConversionPercent:  *req.ConversionPercent,
 		ProbabilityPercent: *req.ProbabilityPercent,
+		ThresholdAmount:    *req.ThresholdAmount,
 		Count:              *req.Count,
 	})
 	if err != nil {

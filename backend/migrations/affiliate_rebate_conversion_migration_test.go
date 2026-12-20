@@ -35,3 +35,15 @@ func TestMigration278AddsAffiliateRebateConversionTables(t *testing.T) {
 	require.NotContains(t, sql, "ALTER TABLE user_affiliates")
 	require.NotContains(t, sql, "ALTER TABLE user_affiliate_ledger")
 }
+
+func TestMigration279AddsConfigurableConversionThreshold(t *testing.T) {
+	content, err := FS.ReadFile("279_affiliate_rebate_conversion_threshold.sql")
+	require.NoError(t, err)
+	sql := string(content)
+
+	require.Contains(t, sql, "ALTER TABLE affiliate_rebate_conversion_rules")
+	require.Contains(t, sql, "ADD COLUMN IF NOT EXISTS threshold_amount DECIMAL(20,8) NOT NULL DEFAULT 10.00000000")
+	require.NotContains(t, sql, "ALTER TABLE users")
+	require.NotContains(t, sql, "ALTER TABLE user_affiliates")
+	require.NotContains(t, sql, "ALTER TABLE user_affiliate_ledger")
+}

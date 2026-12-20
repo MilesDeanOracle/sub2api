@@ -27,11 +27,22 @@ func (s *AffiliateService) conversionRepository() affiliateAccrualConversionRepo
 	return repo
 }
 
+// effectiveAffiliateRebateThreshold falls back to the default threshold when
+// a rule value is missing or invalid (for example legacy rows or test stubs).
+func effectiveAffiliateRebateThreshold(threshold float64) float64 {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 {
+		return AffiliateRebateConversionDefaultThreshold
+	}
+	return threshold
+}
+
 // convertAffiliateRebateBase applies the configured percentage to the original
 // accrual base and rounds half up to an integer amount in the system balance
-// currency. A non-positive result is clamped to zero.
-func convertAffiliateRebateBase(base, conversionPercent float64) float64 {
-	if base < AffiliateRebateConversionThreshold || base <= 0 {
+// currency. Bases below the rule threshold are unchanged. A non-positive result
+// is clamped to zero.
+func convertAffiliateRebateBase(base, conversionPercent, threshold float64) float64 {
+	threshold = effectiveAffiliateRebateThreshold(threshold)
+	if base < threshold || base <= 0 {
 		return base
 	}
 	converted := decimal.NewFromFloat(base).
@@ -63,8 +74,9 @@ func (s *AffiliateService) rollAffiliateRebateConversion() float64 {
 }
 
 // maybeConvertAffiliateRebateBase checks the inviter's enabled conversion rule
-// and, when the base reaches the fixed threshold and the per-event lottery hits,
-// returns the converted base plus the immutable metadata for the conversion log.
+// and, when the base reaches the rule's threshold and the per-event lottery
+// hits, returns the converted base plus the immutable metadata for the
+// conversion log.
 func (s *AffiliateService) maybeConvertAffiliateRebateBase(
 	ctx context.Context,
 	inviterUserID int64,
@@ -73,7 +85,7 @@ func (s *AffiliateService) maybeConvertAffiliateRebateBase(
 	rebateRatePercent float64,
 	source AffiliateRebateSource,
 ) (float64, *AffiliateRebateConversionSnapshot, error) {
-	if inviterUserID <= 0 || baseAmount < AffiliateRebateConversionThreshold {
+	if inviterUserID <= 0 || baseAmount <= 0 {
 		return baseAmount, nil, nil
 	}
 	repo := s.conversionRepository()
@@ -87,6 +99,10 @@ func (s *AffiliateService) maybeConvertAffiliateRebateBase(
 	if rule == nil || !rule.Enabled {
 		return baseAmount, nil, nil
 	}
+	threshold := effectiveAffiliateRebateThreshold(rule.ThresholdAmount)
+	if baseAmount < threshold {
+		return baseAmount, nil, nil
+	}
 	probability := rule.ProbabilityPercent
 	if math.IsNaN(probability) || math.IsInf(probability, 0) || probability <= AffiliateRebateConversionProbabilityMin {
 		return baseAmount, nil, nil
@@ -96,7 +112,7 @@ func (s *AffiliateService) maybeConvertAffiliateRebateBase(
 			return baseAmount, nil, nil
 		}
 	}
-	converted := convertAffiliateRebateBase(baseAmount, rule.ConversionPercent)
+	converted := convertAffiliateRebateBase(baseAmount, rule.ConversionPercent, threshold)
 	if converted <= 0 {
 		return 0, nil, nil
 	}

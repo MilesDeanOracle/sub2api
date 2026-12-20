@@ -41,6 +41,7 @@ type AffiliateRebateSimulationInput struct {
 	UserID             int64
 	ConversionPercent  float64
 	ProbabilityPercent float64
+	ThresholdAmount    float64
 	Count              int
 }
 
@@ -77,6 +78,7 @@ type AffiliateRebateSimulationSummary struct {
 	ConfiguredConversionPercent  float64 `json:"configured_conversion_percent"`
 	ConfiguredProbabilityPercent float64 `json:"configured_probability_percent"`
 	ProbabilityDeviationPercent  float64 `json:"probability_deviation_percent"`
+	ThresholdAmount              float64 `json:"threshold_amount"`
 	RebateRatePercent            float64 `json:"rebate_rate_percent"`
 	RebateAmountTotal            float64 `json:"rebate_amount_total"`
 }
@@ -172,6 +174,7 @@ func (s *AffiliateRebateConversionService) Simulate(ctx context.Context, input A
 		Enabled:            true,
 		ConversionPercent:  input.ConversionPercent,
 		ProbabilityPercent: input.ProbabilityPercent,
+		ThresholdAmount:    input.ThresholdAmount,
 	}); err != nil {
 		return nil, err
 	}
@@ -192,6 +195,7 @@ func (s *AffiliateRebateConversionService) Simulate(ctx context.Context, input A
 		Count:                        input.Count,
 		ConfiguredConversionPercent:  input.ConversionPercent,
 		ConfiguredProbabilityPercent: input.ProbabilityPercent,
+		ThresholdAmount:              input.ThresholdAmount,
 		RebateRatePercent:            rebateRatePercent,
 	}
 
@@ -206,7 +210,7 @@ func (s *AffiliateRebateConversionService) Simulate(ctx context.Context, input A
 			RebateRatePercent:   rebateRatePercent,
 		}
 
-		if amount < AffiliateRebateConversionThreshold {
+		if amount < input.ThresholdAmount {
 			item.Status = AffiliateRebateSimulationStatusBelowThreshold
 			summary.BelowThresholdCount++
 		} else {
@@ -218,7 +222,7 @@ func (s *AffiliateRebateConversionService) Simulate(ctx context.Context, input A
 			} else {
 				item.Converted = true
 				summary.ConvertedCount++
-				converted := convertAffiliateRebateBase(amount, input.ConversionPercent)
+				converted := convertAffiliateRebateBase(amount, input.ConversionPercent, input.ThresholdAmount)
 				item.ConvertedBaseAmount = converted
 				if converted <= 0 {
 					item.Status = AffiliateRebateSimulationStatusConvertedToZero

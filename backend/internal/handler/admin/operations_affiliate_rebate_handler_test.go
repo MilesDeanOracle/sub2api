@@ -61,6 +61,7 @@ func (r *conversionRepoStub) UpsertRebateConversionRule(_ context.Context, userI
 		Enabled:            input.Enabled,
 		ConversionPercent:  input.ConversionPercent,
 		ProbabilityPercent: input.ProbabilityPercent,
+		ThresholdAmount:    input.ThresholdAmount,
 		UpdatedAt:          time.Now(),
 	}
 	r.rules[userID] = rule
@@ -123,11 +124,14 @@ func TestOperationsAffiliateRebateHandlerSaveRule(t *testing.T) {
 		body string
 		want int
 	}{
-		{path: "/api/v1/admin/operations/affiliate-rebate/rules/0", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/0", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50,"threshold_amount":10}`, want: http.StatusBadRequest},
 		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true}`, want: http.StatusBadRequest},
-		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":101,"probability_percent":50}`, want: http.StatusBadRequest},
-		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":10,"probability_percent":-1}`, want: http.StatusBadRequest},
-		{path: "/api/v1/admin/operations/affiliate-rebate/rules/99", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50}`, want: http.StatusNotFound},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":101,"probability_percent":50,"threshold_amount":10}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":10,"probability_percent":-1,"threshold_amount":10}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50,"threshold_amount":0}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50,"threshold_amount":10.123}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/42", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50}`, want: http.StatusBadRequest},
+		{path: "/api/v1/admin/operations/affiliate-rebate/rules/99", body: `{"enabled":true,"conversion_percent":10,"probability_percent":50,"threshold_amount":10}`, want: http.StatusNotFound},
 	} {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, tc.path, bytes.NewBufferString(tc.body)))
@@ -136,7 +140,7 @@ func TestOperationsAffiliateRebateHandlerSaveRule(t *testing.T) {
 	require.Zero(t, repo.upsertCalls)
 
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/operations/affiliate-rebate/rules/42", bytes.NewBufferString(`{"enabled":false,"conversion_percent":10,"probability_percent":50}`)))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/operations/affiliate-rebate/rules/42", bytes.NewBufferString(`{"enabled":false,"conversion_percent":10,"probability_percent":50,"threshold_amount":25.5}`)))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, 1, repo.upsertCalls)
 	rule := repo.rules[42]
@@ -144,12 +148,13 @@ func TestOperationsAffiliateRebateHandlerSaveRule(t *testing.T) {
 	require.False(t, rule.Enabled)
 	require.InDelta(t, 10, rule.ConversionPercent, 1e-9)
 	require.InDelta(t, 50, rule.ProbabilityPercent, 1e-9)
+	require.InDelta(t, 25.5, rule.ThresholdAmount, 1e-9)
 }
 
 func TestOperationsAffiliateRebateHandlerListAndDelete(t *testing.T) {
 	repo := newConversionRepoStub()
 	repo.users[42] = true
-	repo.rules[42] = &service.AffiliateRebateConversionRule{UserID: 42, Email: "a@example.com", Username: "alice", Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50}
+	repo.rules[42] = &service.AffiliateRebateConversionRule{UserID: 42, Email: "a@example.com", Username: "alice", Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10}
 	router := newAffiliateRebateHandlerRouter(repo, nil)
 
 	rec := httptest.NewRecorder()
@@ -210,11 +215,13 @@ func TestOperationsAffiliateRebateHandlerSimulate(t *testing.T) {
 		body string
 		want int
 	}{
-		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"count":0}`, want: http.StatusBadRequest},
-		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"count":1001}`, want: http.StatusBadRequest},
-		{body: `{"user_id":42,"conversion_percent":101,"probability_percent":50,"count":10}`, want: http.StatusBadRequest},
-		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50}`, want: http.StatusBadRequest},
-		{body: `{"user_id":-1,"conversion_percent":10,"probability_percent":50,"count":10}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"threshold_amount":10,"count":0}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"threshold_amount":10,"count":1001}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":101,"probability_percent":50,"threshold_amount":10,"count":10}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"threshold_amount":0,"count":10}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"threshold_amount":10.123,"count":10}`, want: http.StatusBadRequest},
+		{body: `{"user_id":42,"conversion_percent":10,"probability_percent":50,"count":10}`, want: http.StatusBadRequest},
+		{body: `{"user_id":-1,"conversion_percent":10,"probability_percent":50,"threshold_amount":10,"count":10}`, want: http.StatusBadRequest},
 	} {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/operations/affiliate-rebate/simulate", bytes.NewBufferString(tc.body)))
@@ -223,7 +230,7 @@ func TestOperationsAffiliateRebateHandlerSimulate(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/operations/affiliate-rebate/simulate",
-		bytes.NewBufferString(`{"user_id":42,"conversion_percent":10,"probability_percent":0,"count":7}`)))
+		bytes.NewBufferString(`{"user_id":42,"conversion_percent":10,"probability_percent":0,"threshold_amount":15,"count":7}`)))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var envelope struct {
 		Data service.AffiliateRebateSimulationResult `json:"data"`
@@ -232,6 +239,7 @@ func TestOperationsAffiliateRebateHandlerSimulate(t *testing.T) {
 	require.Equal(t, int64(42), envelope.Data.UserID)
 	require.Len(t, envelope.Data.Items, 7)
 	require.Equal(t, 7, envelope.Data.Summary.Count)
+	require.InDelta(t, 15, envelope.Data.Summary.ThresholdAmount, 1e-9)
 	require.Zero(t, envelope.Data.Summary.ConvertedCount)
 	require.Equal(t, service.AffiliateRebateSimulationVerdictInsufficientSample, envelope.Data.Report.Verdict)
 }

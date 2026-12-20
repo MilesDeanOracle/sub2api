@@ -31,6 +31,7 @@ interface RuleDialogState {
   enabled: boolean
   conversionPercent: string
   probabilityPercent: string
+  thresholdAmount: string
   submitting: boolean
   error: string
 }
@@ -90,10 +91,12 @@ async function toggleRule(rule: AffiliateRebateConversionRule) {
       enabled: !rule.enabled,
       conversion_percent: rule.conversion_percent,
       probability_percent: rule.probability_percent,
+      threshold_amount: rule.threshold_amount,
     })
     rule.enabled = saved.enabled
     rule.conversion_percent = saved.conversion_percent
     rule.probability_percent = saved.probability_percent
+    rule.threshold_amount = saved.threshold_amount
     rule.updated_at = saved.updated_at
     appStore.showSuccess(t('operationsConsole.affiliateRebateSaved'))
   } catch (err) {
@@ -113,6 +116,7 @@ const ruleDialog = reactive<RuleDialogState>({
   enabled: true,
   conversionPercent: '10',
   probabilityPercent: '100',
+  thresholdAmount: '10',
   submitting: false,
   error: '',
 })
@@ -128,6 +132,7 @@ function resetRuleDialog() {
   ruleDialog.enabled = true
   ruleDialog.conversionPercent = '10'
   ruleDialog.probabilityPercent = '100'
+  ruleDialog.thresholdAmount = '10'
   ruleDialog.submitting = false
   ruleDialog.error = ''
 }
@@ -148,6 +153,7 @@ function openEditRule(rule: AffiliateRebateConversionRule) {
   ruleDialog.enabled = rule.enabled
   ruleDialog.conversionPercent = String(rule.conversion_percent)
   ruleDialog.probabilityPercent = String(rule.probability_percent)
+  ruleDialog.thresholdAmount = String(rule.threshold_amount)
   ruleDialog.show = true
 }
 
@@ -197,6 +203,14 @@ function parsePercentInput(raw: string): number | null {
   return parsed
 }
 
+function parseThresholdInput(raw: string): number | null {
+  const value = raw.trim()
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return null
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) return null
+  return parsed
+}
+
 const selectedUserAlreadyHasRule = computed(() => {
   if (ruleDialog.editing || !ruleDialog.selectedUser) return false
   return rules.value.some(rule => rule.user_id === ruleDialog.selectedUser?.id)
@@ -214,6 +228,11 @@ async function submitRuleDialog() {
     ruleDialog.error = t('operationsConsole.affiliateRebatePercentInvalid')
     return
   }
+  const thresholdAmount = parseThresholdInput(ruleDialog.thresholdAmount)
+  if (thresholdAmount === null) {
+    ruleDialog.error = t('operationsConsole.affiliateRebateThresholdInvalid')
+    return
+  }
   ruleDialog.error = ''
   ruleDialog.submitting = true
   const userID = ruleDialog.editing ? ruleDialog.editing.user_id : ruleDialog.selectedUser.id
@@ -223,6 +242,7 @@ async function submitRuleDialog() {
       enabled: ruleDialog.enabled,
       conversion_percent: conversionPercent,
       probability_percent: probabilityPercent,
+      threshold_amount: thresholdAmount,
     })
     appStore.showSuccess(t('operationsConsole.affiliateRebateSaved'))
     ruleDialog.show = false
@@ -462,6 +482,7 @@ onMounted(() => {
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateEnabled') }}</th>
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateConversionPercent') }}</th>
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateProbabilityPercent') }}</th>
+              <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateThresholdAmount') }}</th>
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateRebateRate') }}</th>
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateUpdatedAt') }}</th>
               <th class="whitespace-nowrap px-4 py-3 text-left font-medium">{{ t('operationsConsole.affiliateRebateActions') }}</th>
@@ -469,10 +490,10 @@ onMounted(() => {
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-dark-800">
             <tr v-if="rulesLoading && !rules.length">
-              <td colspan="7" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.loading') }}</td>
+              <td colspan="8" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.loading') }}</td>
             </tr>
             <tr v-else-if="!rules.length">
-              <td colspan="7" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.affiliateRebateEmpty') }}</td>
+              <td colspan="8" class="px-4 py-10 text-center text-slate-500 dark:text-dark-300">{{ t('operationsConsole.affiliateRebateEmpty') }}</td>
             </tr>
             <tr v-for="rule in rules" :key="rule.user_id" data-testid="affiliate-rebate-rule-row">
               <td class="px-4 py-3">
@@ -494,6 +515,7 @@ onMounted(() => {
               </td>
               <td class="px-4 py-3 tabular-nums">{{ displayPercent(rule.conversion_percent) }}</td>
               <td class="px-4 py-3 tabular-nums">{{ displayPercent(rule.probability_percent) }}</td>
+              <td class="px-4 py-3 tabular-nums" data-testid="affiliate-rebate-rule-threshold">{{ displayAmount(rule.threshold_amount) }}</td>
               <td class="px-4 py-3 tabular-nums" data-testid="affiliate-rebate-rule-rebate-rate">{{ displayPercent(rule.rebate_rate_percent) }}</td>
               <td class="px-4 py-3 text-xs tabular-nums text-slate-500 dark:text-dark-300">{{ displayTime(rule.updated_at) }}</td>
               <td class="px-4 py-3">
@@ -680,6 +702,12 @@ onMounted(() => {
             <span class="text-sm text-slate-500">%</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-dark-400">{{ t('operationsConsole.affiliateRebateProbabilityHelp') }}</p>
+        </div>
+
+        <div class="space-y-1">
+          <label class="input-label">{{ t('operationsConsole.affiliateRebateThresholdAmount') }}</label>
+          <Input v-model="ruleDialog.thresholdAmount" type="text" inputmode="decimal" data-testid="affiliate-rebate-threshold-input" />
+          <p class="text-xs text-slate-500 dark:text-dark-400">{{ t('operationsConsole.affiliateRebateThresholdHelp') }}</p>
         </div>
 
         <p v-if="ruleDialog.error" class="text-sm text-red-600 dark:text-red-400" data-testid="affiliate-rebate-dialog-error">{{ ruleDialog.error }}</p>

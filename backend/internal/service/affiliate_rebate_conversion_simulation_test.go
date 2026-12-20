@@ -34,6 +34,7 @@ func TestAffiliateRebateSimulation_ConversionExamplesAndSummary(t *testing.T) {
 		UserID:             42,
 		ConversionPercent:  10,
 		ProbabilityPercent: 100,
+		ThresholdAmount:    10,
 		Count:              5,
 	})
 	require.NoError(t, err)
@@ -74,6 +75,7 @@ func TestAffiliateRebateSimulation_ConversionExamplesAndSummary(t *testing.T) {
 	require.InDelta(t, 100, summary.ActualConversionRate, 1e-9)
 	require.InDelta(t, 60, summary.OverallConversionRate, 1e-9)
 	require.InDelta(t, 100, summary.ConfiguredProbabilityPercent, 1e-9)
+	require.InDelta(t, 10, summary.ThresholdAmount, 1e-9)
 	require.InDelta(t, 0, summary.ProbabilityDeviationPercent, 1e-9)
 	require.InDelta(t, 16.6, summary.AverageRechargeAmount, 1e-9)
 	require.InDelta(t, 73.50, summary.ReductionRate, 0.01)
@@ -90,6 +92,7 @@ func TestAffiliateRebateSimulation_ProbabilityLotteryPerAccrual(t *testing.T) {
 	result, err := svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 		ConversionPercent:  10,
 		ProbabilityPercent: 50,
+		ThresholdAmount:    10,
 		Count:              4,
 	})
 	require.NoError(t, err)
@@ -124,6 +127,7 @@ func TestAffiliateRebateSimulation_ProbabilityBoundaries(t *testing.T) {
 			result, err := svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 				ConversionPercent:  10,
 				ProbabilityPercent: tc.probability,
+				ThresholdAmount:    10,
 				Count:              3,
 			})
 			require.NoError(t, err)
@@ -147,6 +151,7 @@ func TestAffiliateRebateSimulation_ConvertedToZero(t *testing.T) {
 	result, err := svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 		ConversionPercent:  1,
 		ProbabilityPercent: 100,
+		ThresholdAmount:    10,
 		Count:              1,
 	})
 	require.NoError(t, err)
@@ -182,6 +187,7 @@ func TestAffiliateRebateSimulation_UsesEffectiveRebateRate(t *testing.T) {
 		UserID:             42,
 		ConversionPercent:  10,
 		ProbabilityPercent: 100,
+		ThresholdAmount:    10,
 		Count:              1,
 	})
 	require.NoError(t, err)
@@ -197,6 +203,7 @@ func TestAffiliateRebateSimulation_UsesEffectiveRebateRate(t *testing.T) {
 	result, err = svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 		ConversionPercent:  100,
 		ProbabilityPercent: 100,
+		ThresholdAmount:    10,
 		Count:              1,
 	})
 	require.NoError(t, err)
@@ -207,6 +214,7 @@ func TestAffiliateRebateSimulation_UsesEffectiveRebateRate(t *testing.T) {
 	_, err = svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 		ConversionPercent:  10,
 		ProbabilityPercent: 100,
+		ThresholdAmount:    10,
 		Count:              1,
 	})
 	require.ErrorContains(t, err, "rate lookup failed")
@@ -236,6 +244,7 @@ func TestAffiliateRebateSimulation_ReportVerdicts(t *testing.T) {
 			result, err := svc.Simulate(context.Background(), AffiliateRebateSimulationInput{
 				ConversionPercent:  10,
 				ProbabilityPercent: tc.probability,
+				ThresholdAmount:    10,
 				Count:              tc.count,
 			})
 			require.NoError(t, err)
@@ -250,18 +259,21 @@ func TestAffiliateRebateSimulation_ReportVerdicts(t *testing.T) {
 func TestAffiliateRebateSimulation_Validation(t *testing.T) {
 	t.Parallel()
 	svc := NewAffiliateRebateConversionService(nil)
-	valid := AffiliateRebateSimulationInput{ConversionPercent: 10, ProbabilityPercent: 50, Count: 10}
+	valid := AffiliateRebateSimulationInput{ConversionPercent: 10, ProbabilityPercent: 50, Count: 10, ThresholdAmount: 10}
 	_, err := svc.Simulate(context.Background(), valid)
 	require.NoError(t, err)
 
 	for _, input := range []AffiliateRebateSimulationInput{
-		{ConversionPercent: 10, ProbabilityPercent: 50, Count: 0},
-		{ConversionPercent: 10, ProbabilityPercent: 50, Count: 1001},
-		{UserID: -1, ConversionPercent: 10, ProbabilityPercent: 50, Count: 1},
-		{ConversionPercent: -1, ProbabilityPercent: 50, Count: 1},
-		{ConversionPercent: 101, ProbabilityPercent: 50, Count: 1},
-		{ConversionPercent: 10, ProbabilityPercent: 101, Count: 1},
-		{ConversionPercent: 10.123, ProbabilityPercent: 50, Count: 1},
+		{ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 0},
+		{ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 1001},
+		{UserID: -1, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 1},
+		{ConversionPercent: -1, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 1},
+		{ConversionPercent: 101, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 1},
+		{ConversionPercent: 10, ProbabilityPercent: 101, ThresholdAmount: 10, Count: 1},
+		{ConversionPercent: 10.123, ProbabilityPercent: 50, ThresholdAmount: 10, Count: 1},
+		{ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 0, Count: 1},
+		{ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: -1, Count: 1},
+		{ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10.123, Count: 1},
 	} {
 		_, err := svc.Simulate(context.Background(), input)
 		require.Error(t, err, "%+v", input)

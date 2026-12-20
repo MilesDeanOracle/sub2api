@@ -46,6 +46,7 @@ const rule: AffiliateRebateConversionRule = {
   enabled: true,
   conversion_percent: 10,
   probability_percent: 50,
+  threshold_amount: 10,
   rebate_rate_percent: 20,
   created_at: '2026-12-20T00:00:00Z',
   updated_at: '2026-12-20T01:00:00Z',
@@ -111,6 +112,7 @@ beforeEach(() => {
     enabled: input.enabled ?? rule.enabled,
     conversion_percent: input.conversion_percent ?? rule.conversion_percent,
     probability_percent: input.probability_percent ?? rule.probability_percent,
+    threshold_amount: input.threshold_amount ?? rule.threshold_amount,
   }))
   deleteAffiliateRebateRule.mockResolvedValue({ user_id: 42 })
 })
@@ -139,6 +141,7 @@ describe('Operations affiliate rebate conversion view', () => {
       expect(rows[0]!.text()).toContain('alice@example.com')
       expect(rows[0]!.text()).toContain('10%')
       expect(rows[0]!.text()).toContain('50%')
+      expect(rows[0]!.get('[data-testid="affiliate-rebate-rule-threshold"]').text()).toBe('10')
       expect(rows[0]!.get('[data-testid="affiliate-rebate-rule-rebate-rate"]').text()).toBe('20%')
     } finally {
       wrapper.unmount()
@@ -165,12 +168,20 @@ describe('Operations affiliate rebate conversion view', () => {
 
       await wrapper.get('[data-testid="affiliate-rebate-conversion-input"]').setValue('10')
       await wrapper.get('[data-testid="affiliate-rebate-probability-input"]').setValue('50')
+      await wrapper.get('[data-testid="affiliate-rebate-threshold-input"]').setValue('0')
+      await wrapper.get('[data-testid="affiliate-rebate-rule-form"]').trigger('submit')
+      await flushPromises()
+      expect(saveAffiliateRebateRule).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-testid="affiliate-rebate-dialog-error"]').text()).toBe('operationsConsole.affiliateRebateThresholdInvalid')
+
+      await wrapper.get('[data-testid="affiliate-rebate-threshold-input"]').setValue('15.5')
       await wrapper.get('[data-testid="affiliate-rebate-rule-form"]').trigger('submit')
       await flushPromises()
       expect(saveAffiliateRebateRule).toHaveBeenCalledWith(42, {
         enabled: true,
         conversion_percent: 10,
         probability_percent: 50,
+        threshold_amount: 15.5,
       })
       expect(showSuccess).toHaveBeenCalledWith('operationsConsole.affiliateRebateSaved')
     } finally {
@@ -189,6 +200,7 @@ describe('Operations affiliate rebate conversion view', () => {
         enabled: false,
         conversion_percent: 10,
         probability_percent: 50,
+        threshold_amount: 10,
       })
 
       await row.get('[data-testid="affiliate-rebate-delete-rule"]').trigger('click')

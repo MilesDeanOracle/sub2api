@@ -46,6 +46,7 @@ export interface AffiliateRebateConversionRule {
   enabled: boolean
   conversion_percent: number
   probability_percent: number
+  threshold_amount: number
   rebate_rate_percent: number
   created_at: string
   updated_at: string
@@ -54,6 +55,7 @@ export interface AffiliateRebateConversionRuleInput {
   enabled: boolean
   conversion_percent: number
   probability_percent: number
+  threshold_amount: number
 }
 export interface AffiliateRebateConversionRuleQuery {
   page?: number
@@ -98,6 +100,7 @@ export interface AffiliateRebateSimulationInput {
   user_id?: number
   conversion_percent: number
   probability_percent: number
+  threshold_amount: number
   count: number
 }
 export type AffiliateRebateSimulationStatus = 'below_threshold' | 'probability_missed' | 'converted' | 'converted_to_zero'
@@ -132,6 +135,7 @@ export interface AffiliateRebateSimulationSummary {
   configured_conversion_percent: number
   configured_probability_percent: number
   probability_deviation_percent: number
+  threshold_amount: number
   rebate_rate_percent: number
   rebate_amount_total: number
 }

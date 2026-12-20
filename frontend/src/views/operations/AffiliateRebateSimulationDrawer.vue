@@ -105,7 +105,7 @@ const selectedRule = computed<AffiliateRebateConversionRule | null>(() => {
 
 function ruleLabel(rule: AffiliateRebateConversionRule): string {
   const identity = rule.email || rule.username || `#${rule.user_id}`
-  return `${identity} · ${t('operationsConsole.affiliateRebateConversionPercent')} ${displayPercent(rule.conversion_percent)} · ${t('operationsConsole.affiliateRebateProbabilityPercent')} ${displayPercent(rule.probability_percent)} · ${t('operationsConsole.affiliateRebateRebateRate')} ${displayPercent(rule.rebate_rate_percent)}`
+  return `${identity} · ${t('operationsConsole.affiliateRebateConversionPercent')} ${displayPercent(rule.conversion_percent)} · ${t('operationsConsole.affiliateRebateProbabilityPercent')} ${displayPercent(rule.probability_percent)} · ${t('operationsConsole.affiliateRebateThresholdAmount')} ${displayAmount(rule.threshold_amount)} · ${t('operationsConsole.affiliateRebateRebateRate')} ${displayPercent(rule.rebate_rate_percent)}`
 }
 
 function parseCount(raw: string): number | null {
@@ -136,6 +136,7 @@ async function runSimulation() {
       user_id: rule.user_id,
       conversion_percent: rule.conversion_percent,
       probability_percent: rule.probability_percent,
+      threshold_amount: rule.threshold_amount,
       count,
     })
   } catch (err) {
@@ -271,6 +272,7 @@ const reportBullets = computed(() => {
       count: summary.count,
       average: displayMoney(summary.average_recharge_amount),
       eligible: summary.eligible_count,
+      threshold: displayAmount(summary.threshold_amount),
       below: summary.below_threshold_count,
     }),
     t('operationsConsole.affiliateRebateSimulateReportRate', {
@@ -378,6 +380,7 @@ const reportBullets = computed(() => {
                 </span>
                 <span>{{ t('operationsConsole.affiliateRebateConversionPercent') }} {{ displayPercent(selectedRule.conversion_percent) }}</span>
                 <span>{{ t('operationsConsole.affiliateRebateProbabilityPercent') }} {{ displayPercent(selectedRule.probability_percent) }}</span>
+                <span data-testid="affiliate-rebate-simulation-threshold">{{ t('operationsConsole.affiliateRebateThresholdAmount') }} {{ displayAmount(selectedRule.threshold_amount) }}</span>
                 <span data-testid="affiliate-rebate-simulation-rebate-rate">{{ t('operationsConsole.affiliateRebateRebateRate') }} {{ displayPercent(selectedRule.rebate_rate_percent) }}</span>
                 <span v-if="!selectedRule.enabled" class="text-amber-600 dark:text-amber-300">
                   {{ t('operationsConsole.affiliateRebateSimulateRuleDisabled') }}

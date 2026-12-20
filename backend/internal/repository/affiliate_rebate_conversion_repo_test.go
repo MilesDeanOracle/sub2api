@@ -193,18 +193,19 @@ func TestAffiliateRepository_ListRebateConversionRulesIncludesRebateRate(t *test
 	now := time.Now()
 	mock.ExpectQuery(`(?s)SELECT COUNT\(\*\).*FROM affiliate_rebate_conversion_rules r.*LEFT JOIN user_affiliates ua ON ua\.user_id = r\.user_id.*LEFT JOIN settings s ON s\.key = 'affiliate_rebate_rate'`).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
-	mock.ExpectQuery(`(?s)SELECT r\.user_id,.*ua\.aff_rebate_rate_percent::double precision.*COALESCE\(s\.value, ''\).*ORDER BY r\.updated_at DESC.*LIMIT \$1 OFFSET \$2`).
+	mock.ExpectQuery(`(?s)SELECT r\.user_id,.*r\.threshold_amount::double precision.*ua\.aff_rebate_rate_percent::double precision.*COALESCE\(s\.value, ''\).*ORDER BY r\.updated_at DESC.*LIMIT \$1 OFFSET \$2`).
 		WithArgs(20, 0).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"user_id", "email", "username", "enabled", "conversion_percent", "probability_percent",
+			"user_id", "email", "username", "enabled", "conversion_percent", "probability_percent", "threshold_amount",
 			"custom_rate", "global_rate", "created_at", "updated_at",
-		}).AddRow(int64(42), "a@example.com", "alice", true, 10.0, 50.0, nil, "30", now, now))
+		}).AddRow(int64(42), "a@example.com", "alice", true, 10.0, 50.0, 25.0, nil, "30", now, now))
 
 	items, total, err := repo.ListRebateConversionRules(context.Background(), service.AffiliateRebateConversionRuleFilter{})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), total)
 	require.Len(t, items, 1)
 	require.Equal(t, int64(42), items[0].UserID)
+	require.InDelta(t, 25, items[0].ThresholdAmount, 1e-9)
 	require.InDelta(t, 30, items[0].RebateRatePercent, 1e-9)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

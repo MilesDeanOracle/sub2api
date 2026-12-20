@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	// AffiliateRebateConversionThreshold is the fixed base amount threshold in
-	// the system balance currency. Bases below this value are never converted.
-	AffiliateRebateConversionThreshold = 10.0
+	// AffiliateRebateConversionDefaultThreshold is the default base amount
+	// threshold in the system balance currency. Each rule may override it.
+	AffiliateRebateConversionDefaultThreshold = 10.0
+	// AffiliateRebateConversionThreshold kept as an alias for existing callers.
+	AffiliateRebateConversionThreshold = AffiliateRebateConversionDefaultThreshold
 
 	AffiliateRebateConversionMinPercent         = 0.0
 	AffiliateRebateConversionMaxPercent         = 100.0
@@ -47,6 +49,7 @@ type AffiliateRebateConversionRule struct {
 	Enabled            bool      `json:"enabled"`
 	ConversionPercent  float64   `json:"conversion_percent"`
 	ProbabilityPercent float64   `json:"probability_percent"`
+	ThresholdAmount    float64   `json:"threshold_amount"`
 	RebateRatePercent  float64   `json:"rebate_rate_percent"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
@@ -57,6 +60,7 @@ type AffiliateRebateConversionRuleInput struct {
 	Enabled            bool    `json:"enabled"`
 	ConversionPercent  float64 `json:"conversion_percent"`
 	ProbabilityPercent float64 `json:"probability_percent"`
+	ThresholdAmount    float64 `json:"threshold_amount"`
 }
 
 type AffiliateRebateConversionRuleFilter struct {
@@ -155,7 +159,17 @@ func validateAffiliateRebateConversionRuleInput(input AffiliateRebateConversionR
 	if !isValidAffiliateConversionPercent(input.ProbabilityPercent) {
 		return infraerrors.BadRequest("INVALID_PROBABILITY_PERCENT", "Probability percent must be between 0 and 100 with at most two decimal places")
 	}
+	if !isValidAffiliateConversionThreshold(input.ThresholdAmount) {
+		return infraerrors.BadRequest("INVALID_THRESHOLD_AMOUNT", "Threshold amount must be greater than 0 with at most two decimal places")
+	}
 	return nil
+}
+
+func isValidAffiliateConversionThreshold(v float64) bool {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return false
+	}
+	return math.Abs(v*100-math.Round(v*100)) <= 1e-6
 }
 
 func isValidAffiliateConversionPercent(v float64) bool {

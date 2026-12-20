@@ -26,6 +26,7 @@ const rule: AffiliateRebateConversionRule = {
   enabled: true,
   conversion_percent: 10,
   probability_percent: 100,
+  threshold_amount: 10,
   rebate_rate_percent: 20,
   created_at: '2026-12-20T00:00:00Z',
   updated_at: '2026-12-20T01:00:00Z',
@@ -91,6 +92,7 @@ const result: AffiliateRebateSimulationResult = {
     configured_conversion_percent: 10,
     configured_probability_percent: 100,
     probability_deviation_percent: 0,
+    threshold_amount: 10,
     rebate_rate_percent: 20,
     rebate_amount_total: 1.4,
   },
@@ -134,6 +136,8 @@ describe('Affiliate rebate simulation drawer', () => {
       await flushPromises()
       expect(affiliateRebateRules).toHaveBeenCalledWith({ page: 1, page_size: 100, search: '' })
       expect((wrapper.get('[data-testid="affiliate-rebate-simulation-rule"]').element as HTMLSelectElement).value).toBe('42')
+      expect(wrapper.get('[data-testid="affiliate-rebate-simulation-threshold"]').text()).toContain('operationsConsole.affiliateRebateThresholdAmount')
+      expect(wrapper.get('[data-testid="affiliate-rebate-simulation-threshold"]').text()).toContain('10')
       expect(wrapper.get('[data-testid="affiliate-rebate-simulation-rebate-rate"]').text()).toContain('operationsConsole.affiliateRebateRebateRate')
       expect(wrapper.get('[data-testid="affiliate-rebate-simulation-rebate-rate"]').text()).toContain('20%')
       expect((wrapper.get('[data-testid="affiliate-rebate-simulation-count"]').element as HTMLInputElement).value).toBe('100')
@@ -151,6 +155,7 @@ describe('Affiliate rebate simulation drawer', () => {
         user_id: 42,
         conversion_percent: 10,
         probability_percent: 100,
+        threshold_amount: 10,
         count: 50,
       })
 

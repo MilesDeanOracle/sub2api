@@ -129,7 +129,7 @@ func TestConvertAffiliateRebateBase(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.InDelta(t, tc.want, convertAffiliateRebateBase(tc.base, tc.percent), 1e-9)
+			require.InDelta(t, tc.want, convertAffiliateRebateBase(tc.base, tc.percent, AffiliateRebateConversionDefaultThreshold), 1e-9)
 		})
 	}
 }
@@ -137,16 +137,19 @@ func TestConvertAffiliateRebateBase(t *testing.T) {
 func TestAffiliateRebateConversionService_Validation(t *testing.T) {
 	t.Parallel()
 	svc := NewAffiliateRebateConversionService(nil)
-	valid := AffiliateRebateConversionRuleInput{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50}
+	valid := AffiliateRebateConversionRuleInput{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10}
 	require.NoError(t, validateAffiliateRebateConversionRuleInput(valid))
 	for _, input := range []AffiliateRebateConversionRuleInput{
-		{Enabled: true, ConversionPercent: -0.01, ProbabilityPercent: 50},
-		{Enabled: true, ConversionPercent: 100.01, ProbabilityPercent: 50},
-		{Enabled: true, ConversionPercent: 10.123, ProbabilityPercent: 50},
-		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: -1},
-		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 100.01},
-		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 10.123},
-		{Enabled: true, ConversionPercent: math.NaN(), ProbabilityPercent: 50},
+		{Enabled: true, ConversionPercent: -0.01, ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 100.01, ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10.123, ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: -1, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 100.01, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 10.123, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: math.NaN(), ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 0},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: -1},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10.123},
 	} {
 		require.Error(t, validateAffiliateRebateConversionRuleInput(input))
 	}
@@ -208,6 +211,33 @@ func TestAccrueInviteRebate_ThresholdBoundaries(t *testing.T) {
 			require.Len(t, repo.normalCalls, 1, "base %v", tc.base)
 		}
 	}
+}
+
+func TestAccrueInviteRebate_ConfigurableThreshold(t *testing.T) {
+	t.Parallel()
+	rule := &AffiliateRebateConversionRule{
+		UserID:             100,
+		Enabled:            true,
+		ConversionPercent:  10,
+		ProbabilityPercent: 100,
+		ThresholdAmount:    20,
+	}
+	repo := conversionStubRepo(rule)
+	svc := newConversionTestAffiliateService(repo)
+
+	// Below the custom threshold: no conversion, original base * 20%.
+	rebate, err := svc.AccrueInviteRebate(context.Background(), 200, 15)
+	require.NoError(t, err)
+	require.InDelta(t, 3, rebate, 1e-9)
+	require.Empty(t, repo.converted)
+	require.Len(t, repo.normalCalls, 1)
+
+	// At/above the custom threshold: 23 * 10% -> 2; 2 * 20% -> 0.4.
+	rebate, err = svc.AccrueInviteRebate(context.Background(), 200, 23)
+	require.NoError(t, err)
+	require.InDelta(t, 0.4, rebate, 1e-9)
+	require.Len(t, repo.converted, 1)
+	require.InDelta(t, 2, repo.converted[0].conversion.ConvertedBaseAmount, 1e-9)
 }
 
 func TestAccrueInviteRebate_ProbabilityLottery(t *testing.T) {
@@ -335,6 +365,7 @@ func (r *conversionCRUDRepoStub) UpsertRebateConversionRule(_ context.Context, u
 		Enabled:            input.Enabled,
 		ConversionPercent:  input.ConversionPercent,
 		ProbabilityPercent: input.ProbabilityPercent,
+		ThresholdAmount:    input.ThresholdAmount,
 	}
 	r.rules[userID] = rule
 	return rule, nil
@@ -362,7 +393,7 @@ func TestAffiliateRebateConversionService_RuleCRUD(t *testing.T) {
 	repo.users[42] = true
 	svc := NewAffiliateRebateConversionService(repo)
 
-	input := AffiliateRebateConversionRuleInput{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50}
+	input := AffiliateRebateConversionRuleInput{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10}
 	_, err := svc.SaveRule(ctx, 99, input, 1)
 	require.ErrorIs(t, err, ErrUserNotFound)
 	require.Zero(t, repo.upsertCalls)
@@ -371,8 +402,9 @@ func TestAffiliateRebateConversionService_RuleCRUD(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(42), rule.UserID)
 	require.InDelta(t, 10, rule.ConversionPercent, 1e-9)
+	require.InDelta(t, 10, rule.ThresholdAmount, 1e-9)
 
-	updatedInput := AffiliateRebateConversionRuleInput{Enabled: false, ConversionPercent: 25.5, ProbabilityPercent: 0}
+	updatedInput := AffiliateRebateConversionRuleInput{Enabled: false, ConversionPercent: 25.5, ProbabilityPercent: 0, ThresholdAmount: 20.5}
 	_, err = svc.SaveRule(ctx, 42, updatedInput, 2)
 	require.NoError(t, err)
 	require.Equal(t, 2, repo.upsertCalls)
@@ -380,6 +412,7 @@ func TestAffiliateRebateConversionService_RuleCRUD(t *testing.T) {
 	require.False(t, repo.rules[42].Enabled)
 	require.InDelta(t, 25.5, repo.rules[42].ConversionPercent, 1e-9)
 	require.InDelta(t, 0, repo.rules[42].ProbabilityPercent, 1e-9)
+	require.InDelta(t, 20.5, repo.rules[42].ThresholdAmount, 1e-9)
 
 	_, total, err := svc.ListRules(ctx, AffiliateRebateConversionRuleFilter{Page: 0, PageSize: 500, Search: "  alice  "})
 	require.NoError(t, err)
@@ -425,16 +458,18 @@ func TestAffiliateRebateConversionService_LogsValidationAndNormalization(t *test
 func TestAffiliateRebateConversionService_BoundaryValidation(t *testing.T) {
 	t.Parallel()
 	for _, input := range []AffiliateRebateConversionRuleInput{
-		{Enabled: true, ConversionPercent: 0, ProbabilityPercent: 0},
-		{Enabled: true, ConversionPercent: 100, ProbabilityPercent: 100},
-		{Enabled: true, ConversionPercent: 99.99, ProbabilityPercent: 0.01},
+		{Enabled: true, ConversionPercent: 0, ProbabilityPercent: 0, ThresholdAmount: 0.01},
+		{Enabled: true, ConversionPercent: 100, ProbabilityPercent: 100, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 99.99, ProbabilityPercent: 0.01, ThresholdAmount: 999.99},
 	} {
 		require.NoError(t, validateAffiliateRebateConversionRuleInput(input), "%+v", input)
 	}
 	for _, input := range []AffiliateRebateConversionRuleInput{
-		{Enabled: true, ConversionPercent: 0.001, ProbabilityPercent: 50},
-		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 0.001},
-		{Enabled: true, ConversionPercent: 10.005, ProbabilityPercent: 50},
+		{Enabled: true, ConversionPercent: 0.001, ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 0.001, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10.005, ProbabilityPercent: 50, ThresholdAmount: 10},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 0},
+		{Enabled: true, ConversionPercent: 10, ProbabilityPercent: 50, ThresholdAmount: 10.005},
 	} {
 		require.Error(t, validateAffiliateRebateConversionRuleInput(input), "%+v", input)
 	}
