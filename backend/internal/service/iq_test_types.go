@@ -82,6 +82,7 @@ type IQTestConfig struct {
 	SchedulerEnabled     bool
 	MaxConcurrency       int
 	RunTimeoutSeconds    int
+	MaxRetries           int
 	MaxOutputTokens      int
 	PublicHistoryLimit   int
 	BaseURLOverride      string
@@ -122,6 +123,7 @@ type IQTestConfigView struct {
 	SchedulerEnabled      bool                    `json:"scheduler_enabled"`
 	MaxConcurrency        int                     `json:"max_concurrency"`
 	RunTimeoutSeconds     int                     `json:"run_timeout_seconds"`
+	MaxRetries            int                     `json:"max_retries"`
 	MaxOutputTokens       int                     `json:"max_output_tokens"`
 	PublicHistoryLimit    int                     `json:"public_history_limit"`
 	BaseURLOverride       string                  `json:"base_url_override"`
@@ -146,6 +148,7 @@ type IQTestConfigInput struct {
 	SchedulerEnabled   bool                     `json:"scheduler_enabled"`
 	MaxConcurrency     int                      `json:"max_concurrency"`
 	RunTimeoutSeconds  int                      `json:"run_timeout_seconds"`
+	MaxRetries         int                      `json:"max_retries"`
 	MaxOutputTokens    int                      `json:"max_output_tokens"`
 	PublicHistoryLimit int                      `json:"public_history_limit"`
 	BaseURLOverride    string                   `json:"base_url_override"`
@@ -277,6 +280,7 @@ type IQTestRun struct {
 	APIKeyID         int64
 	AccountID        *int64
 	AccountDegraded  bool
+	RetryCount       int
 	TriggerType      string
 	TriggerKey       string
 	TriggeredBy      int64
@@ -467,6 +471,8 @@ type IQTestRepository interface {
 	GetRunContent(ctx context.Context, runID int64) (string, error)
 	SetRunHidden(ctx context.Context, id int64, hidden bool) error
 	DegradeRunAccount(ctx context.Context, accountID int64) error
+	RestoreRunAccount(ctx context.Context, accountID int64) error
+	RequeueRun(ctx context.Context, id int64, token, code, message string, maxRetries int) (bool, error)
 	DeleteRun(ctx context.Context, id int64) error
 
 	LatestRunsByTarget(ctx context.Context, targetIDs []int64) (map[int64]*IQTestRunBrief, error)

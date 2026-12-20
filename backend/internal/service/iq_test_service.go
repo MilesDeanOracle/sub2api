@@ -236,6 +236,7 @@ func (s *IQTestService) configView(ctx context.Context, cfg *IQTestConfig) *IQTe
 		SchedulerEnabled:      cfg.SchedulerEnabled,
 		MaxConcurrency:        cfg.MaxConcurrency,
 		RunTimeoutSeconds:     cfg.RunTimeoutSeconds,
+		MaxRetries:            cfg.MaxRetries,
 		MaxOutputTokens:       cfg.MaxOutputTokens,
 		PublicHistoryLimit:    cfg.PublicHistoryLimit,
 		BaseURLOverride:       cfg.BaseURLOverride,
@@ -274,6 +275,9 @@ func validateIQTestConfigInput(in *IQTestConfigInput) error {
 	}
 	if in.RunTimeoutSeconds < 60 || in.RunTimeoutSeconds > 1800 {
 		return iqTestInvalid("run_timeout_seconds must be between 60 and 1800")
+	}
+	if in.MaxRetries < 0 || in.MaxRetries > 10 {
+		return iqTestInvalid("max_retries must be between 0 and 10")
 	}
 	if in.MaxOutputTokens < 1024 || in.MaxOutputTokens > 131072 {
 		return iqTestInvalid("max_output_tokens must be between 1024 and 131072")
@@ -319,6 +323,7 @@ func (s *IQTestService) UpdateConfig(ctx context.Context, in IQTestConfigInput, 
 		SchedulerEnabled:     in.SchedulerEnabled,
 		MaxConcurrency:       in.MaxConcurrency,
 		RunTimeoutSeconds:    in.RunTimeoutSeconds,
+		MaxRetries:           in.MaxRetries,
 		MaxOutputTokens:      in.MaxOutputTokens,
 		PublicHistoryLimit:   in.PublicHistoryLimit,
 		BaseURLOverride:      normalizedBase,
@@ -1089,7 +1094,9 @@ func (s *IQTestService) SetRunHidden(ctx context.Context, id int64, hidden bool)
 	return nil
 }
 
-func (s *IQTestService) DegradeRunAccount(ctx context.Context, runID int64) error {
+const iqTestDefaultDegradeIncrement = 20
+
+func (s *IQTestService) DegradeRunAccount(ctx context.Context, runID int64, increment int) error {
 	run, err := s.repo.GetRun(ctx, runID)
 	if err != nil {
 		return err
@@ -1100,11 +1107,45 @@ func (s *IQTestService) DegradeRunAccount(ctx context.Context, runID int64) erro
 	if s.admin == nil {
 		return iqTestInvalid("admin service unavailable")
 	}
-	priority := 999
+	if increment == 0 {
+		increment = iqTestDefaultDegradeIncrement
+	}
+	if increment < 1 || increment > 10000 {
+		return iqTestInvalid("increment must be between 1 and 10000")
+	}
+	account, err := s.admin.GetAccount(ctx, *run.AccountID)
+	if err != nil {
+		return err
+	}
+	priority := account.Priority + increment
 	if _, err := s.admin.UpdateAccount(ctx, *run.AccountID, &UpdateAccountInput{Priority: &priority}); err != nil {
 		return err
 	}
 	if err := s.repo.DegradeRunAccount(ctx, *run.AccountID); err != nil {
+		return err
+	}
+	s.publicCache.invalidate()
+	return nil
+}
+
+func (s *IQTestService) RestoreRunAccount(ctx context.Context, runID int64, priority int) error {
+	run, err := s.repo.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.AccountID == nil || *run.AccountID <= 0 {
+		return ErrIQTestNoAccount
+	}
+	if s.admin == nil {
+		return iqTestInvalid("admin service unavailable")
+	}
+	if priority < 0 || priority > 100000 {
+		return iqTestInvalid("priority must be between 0 and 100000")
+	}
+	if _, err := s.admin.UpdateAccount(ctx, *run.AccountID, &UpdateAccountInput{Priority: &priority}); err != nil {
+		return err
+	}
+	if err := s.repo.RestoreRunAccount(ctx, *run.AccountID); err != nil {
 		return err
 	}
 	s.publicCache.invalidate()

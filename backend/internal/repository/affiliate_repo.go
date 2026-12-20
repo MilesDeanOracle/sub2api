@@ -115,6 +115,14 @@ func (r *affiliateRepository) BindInviter(ctx context.Context, userID, inviterID
 }
 
 func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64) (bool, error) {
+	return r.accrueQuota(ctx, inviterID, inviteeUserID, amount, freezeHours, sourceOrderID, nil)
+}
+
+func (r *affiliateRepository) AccrueQuotaWithConversion(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64, conversion *service.AffiliateRebateConversionSnapshot) (bool, error) {
+	return r.accrueQuota(ctx, inviterID, inviteeUserID, amount, freezeHours, sourceOrderID, conversion)
+}
+
+func (r *affiliateRepository) accrueQuota(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64, conversion *service.AffiliateRebateConversionSnapshot) (bool, error) {
 	if amount <= 0 {
 		return false, nil
 	}
@@ -138,18 +146,79 @@ func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, invite
 			return nil
 		}
 
+		var ledgerID int64
+		var ledgerRows *sql.Rows
 		if freezeHours > 0 {
-			if _, err = txClient.ExecContext(txCtx, `
+			ledgerRows, err = txClient.QueryContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, frozen_until, created_at, updated_at)
-VALUES ($1, 'accrue', $2, $3, $4, NOW() + make_interval(hours => $5), NOW(), NOW())`,
-				inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours); err != nil {
-				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
-			}
+VALUES ($1, 'accrue', $2, $3, $4, NOW() + make_interval(hours => $5), NOW(), NOW())
+RETURNING id`,
+				inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours)
 		} else {
-			if _, err = txClient.ExecContext(txCtx, `
+			ledgerRows, err = txClient.QueryContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, created_at, updated_at)
-VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())`, inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID)); err != nil {
-				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
+VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())
+RETURNING id`, inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID))
+		}
+		if err != nil {
+			return fmt.Errorf("insert affiliate accrue ledger: %w", err)
+		}
+		if !ledgerRows.Next() {
+			rowsErr := ledgerRows.Err()
+			_ = ledgerRows.Close()
+			if rowsErr != nil {
+				return fmt.Errorf("insert affiliate accrue ledger: %w", rowsErr)
+			}
+			return fmt.Errorf("insert affiliate accrue ledger: no row returned")
+		}
+		if err := ledgerRows.Scan(&ledgerID); err != nil {
+			_ = ledgerRows.Close()
+			return err
+		}
+		if err := ledgerRows.Close(); err != nil {
+			return err
+		}
+
+		if conversion != nil {
+			sourceType := strings.TrimSpace(conversion.Source.Type)
+			if sourceType == "" {
+				sourceType = service.AffiliateRebateSourceAdminBalance
+			}
+			logSourceOrderID := sourceOrderID
+			if conversion.Source.OrderID != nil {
+				logSourceOrderID = conversion.Source.OrderID
+			}
+			if _, err := txClient.ExecContext(txCtx, `
+INSERT INTO affiliate_rebate_conversion_logs (
+    ledger_id,
+    inviter_user_id,
+    invitee_user_id,
+    source_type,
+    source_order_id,
+    source_ref_id,
+    original_base_amount,
+    converted_base_amount,
+    conversion_percent,
+    probability_percent,
+    rebate_rate_percent,
+    rebate_amount,
+    created_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())`,
+				ledgerID,
+				inviterID,
+				inviteeUserID,
+				sourceType,
+				nullableInt64Arg(logSourceOrderID),
+				nullableInt64Arg(conversion.Source.RefID),
+				conversion.OriginalBaseAmount,
+				conversion.ConvertedBaseAmount,
+				conversion.ConversionPercent,
+				conversion.ProbabilityPercent,
+				conversion.RebateRatePercent,
+				amount,
+			); err != nil {
+				return fmt.Errorf("insert affiliate conversion log: %w", err)
 			}
 		}
 

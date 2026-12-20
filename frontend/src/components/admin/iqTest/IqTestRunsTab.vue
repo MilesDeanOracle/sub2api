@@ -41,6 +41,10 @@
         <div v-if="row.account_id" class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs">
           <span class="max-w-[180px] truncate font-medium text-gray-900 dark:text-white" :title="row.account_name || `#${row.account_id}`">{{ row.account_name || `#${row.account_id}` }}</span>
           <span class="flex-shrink-0 font-mono text-[10px] text-gray-400">#{{ row.account_id }}</span>
+          <span
+            v-if="row.account_degraded"
+            class="flex-shrink-0 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-red-600 ring-1 ring-inset ring-red-200 dark:bg-red-950/40 dark:text-red-300 dark:ring-red-900/60"
+          >{{ t('iqTest.admin.runs.degraded') }}</span>
         </div>
         <span v-else class="text-xs text-gray-400">—</span>
       </template>
@@ -74,8 +78,7 @@
       <template #cell-marks="{ row }">
         <div class="flex items-center gap-1 text-xs">
           <span v-if="row.pinned" class="rounded bg-primary-50 px-1.5 py-0.5 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300">★ {{ t('iqTest.admin.runs.pinned') }}</span>
-          <span v-if="row.account_degraded" class="rounded bg-red-50 px-1.5 py-0.5 text-red-600 dark:bg-red-950/40 dark:text-red-300">{{ t('iqTest.admin.runs.degraded') }}</span>
-          <span v-if="!row.pinned && !row.account_degraded" class="text-gray-400">—</span>
+          <span v-else class="text-gray-400">—</span>
         </div>
       </template>
       <template #cell-actions="{ row }">
@@ -89,11 +92,22 @@
           <button
             v-if="row.account_id"
             type="button"
+            data-iq-tip-trigger
             class="btn btn-secondary btn-sm"
-            :disabled="row.account_degraded || degradingId === row.id"
-            @click="degradeAccount(row)"
+            :disabled="tipSubmitting && tipRowId === row.id"
+            @click.stop="openPriorityTip(row, 'degrade', $event)"
           >
-            {{ row.account_degraded ? t('iqTest.admin.runs.degraded') : t('iqTest.admin.runs.degrade') }}
+            {{ t('iqTest.admin.runs.degrade') }}
+          </button>
+          <button
+            v-if="row.account_id && row.account_degraded"
+            type="button"
+            data-iq-tip-trigger
+            class="btn btn-secondary btn-sm"
+            :disabled="tipSubmitting && tipRowId === row.id"
+            @click.stop="openPriorityTip(row, 'restore', $event)"
+          >
+            {{ t('iqTest.admin.runs.restore') }}
           </button>
           <button type="button" class="btn btn-danger btn-sm" :disabled="row.status === 'running'" :title="row.status === 'running' ? t('iqTest.admin.runs.deleteRunning') : undefined" @click="askDelete(row)">
             {{ t('iqTest.admin.common.delete') }}
@@ -126,11 +140,58 @@
       @confirm="confirmDelete"
       @cancel="deleting = null"
     />
+
+    <Teleport to="body">
+      <div
+        v-if="tipMode && tipRow"
+        ref="tipEl"
+        role="dialog"
+        :aria-label="tipMode === 'degrade' ? t('iqTest.admin.runs.degradeTipTitle') : t('iqTest.admin.runs.restoreTipTitle')"
+        class="fixed z-[100] w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl dark:border-dark-700 dark:bg-dark-800"
+        :style="{ left: `${tipPosition.left}px`, top: `${tipPosition.top}px` }"
+      >
+        <p class="text-xs font-semibold text-gray-900 dark:text-white">
+          {{ tipMode === 'degrade' ? t('iqTest.admin.runs.degradeTipTitle') : t('iqTest.admin.runs.restoreTipTitle') }}
+        </p>
+        <p class="mt-1 truncate text-[11px] text-gray-500 dark:text-dark-400">
+          {{ tipRow.account_name || `#${tipRow.account_id}` }} <span class="font-mono">#{{ tipRow.account_id }}</span>
+        </p>
+        <label class="input-label mb-1 mt-2.5 block text-xs" for="iq-priority-tip-input">
+          {{ tipMode === 'degrade' ? t('iqTest.admin.runs.degradeIncrementLabel') : t('iqTest.admin.runs.restorePriorityLabel') }}
+        </label>
+        <input
+          id="iq-priority-tip-input"
+          ref="tipInputEl"
+          v-model="tipValue"
+          type="number"
+          class="input w-full"
+          :min="tipMode === 'degrade' ? 1 : 0"
+          :max="tipMode === 'degrade' ? 10000 : 100000"
+          step="1"
+          @input="tipSubmitError = ''"
+          @keydown.enter.prevent="submitPriorityTip"
+          @keydown.escape.stop="closePriorityTip"
+        >
+        <p v-if="tipSubmitError" class="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{{ tipSubmitError }}</p>
+        <p v-else-if="tipValidationError" class="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{{ tipValidationError }}</p>
+        <p v-else class="mt-1.5 text-[11px] leading-4 text-gray-500 dark:text-dark-400">
+          {{ tipMode === 'degrade' ? t('iqTest.admin.runs.degradeIncrementHint') : t('iqTest.admin.runs.restorePriorityHint') }}
+        </p>
+        <div class="mt-3 flex justify-end gap-2">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="tipSubmitting" @click="closePriorityTip">
+            {{ t('iqTest.admin.common.cancel') }}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" :disabled="tipSubmitting || !tipInputValid" @click="submitPriorityTip">
+            {{ tipSubmitting ? t('iqTest.admin.common.saving') : t('iqTest.admin.common.confirm') }}
+          </button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -160,7 +221,39 @@ const pageSize = ref(getPersistedPageSize())
 const total = ref(0)
 const previewRun = ref<IqTestRun | null>(null)
 const deleting = ref<IqTestRun | null>(null)
-const degradingId = ref<number | null>(null)
+
+type PriorityTipMode = 'degrade' | 'restore'
+const tipMode = ref<PriorityTipMode | null>(null)
+const tipRow = ref<IqTestRun | null>(null)
+const tipValue = ref<number | string>('')
+const tipPosition = reactive({ left: 0, top: 0 })
+const tipEl = ref<HTMLElement | null>(null)
+const tipInputEl = ref<HTMLInputElement | null>(null)
+const tipSubmitting = ref(false)
+const tipSubmitError = ref('')
+const tipRowId = computed(() => tipRow.value?.id ?? null)
+const tipNumber = computed(() => {
+  const raw = tipValue.value
+  if (raw === '' || raw === null || raw === undefined) return Number.NaN
+  return Number(raw)
+})
+const tipValidationError = computed(() => {
+  if (!tipMode.value || tipValue.value === '' || tipValue.value === null) return ''
+  const value = tipNumber.value
+  if (!Number.isInteger(value)) return t('iqTest.admin.runs.priorityInvalid')
+  if (tipMode.value === 'degrade') {
+    if (value < 1 || value > 10000) return t('iqTest.admin.runs.degradeIncrementRange')
+  } else if (value < 0 || value > 100000) {
+    return t('iqTest.admin.runs.restorePriorityRange')
+  }
+  return ''
+})
+const tipInputValid = computed(() => {
+  if (!tipMode.value || tipValue.value === '' || tipValue.value === null) return false
+  const value = tipNumber.value
+  if (!Number.isInteger(value) || tipValidationError.value) return false
+  return tipMode.value === 'degrade' ? value >= 1 && value <= 10000 : value >= 0 && value <= 100000
+})
 
 const filters = reactive({
   target_id: '' as string | number,
@@ -270,18 +363,72 @@ async function togglePin(row: IqTestRun) {
     appStore.showError(extractApiErrorMessage(error, t('iqTest.admin.runs.pinFailed')))
   }
 }
-async function degradeAccount(row: IqTestRun) {
-  if (!row.account_id || row.account_degraded) return
-  degradingId.value = row.id
+async function openPriorityTip(row: IqTestRun, mode: PriorityTipMode, event: MouseEvent) {
+  if (!row.account_id) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const width = 256
+  const estimatedHeight = 210
+  const left = Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8))
+  let top = rect.bottom + 8
+  if (top + estimatedHeight > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - estimatedHeight - 8)
+  }
+  tipPosition.left = left
+  tipPosition.top = top
+  tipMode.value = mode
+  tipRow.value = row
+  tipValue.value = mode === 'degrade' ? 20 : ''
+  tipSubmitError.value = ''
+  tipSubmitting.value = false
+  await nextTick()
+  tipInputEl.value?.focus()
+  tipInputEl.value?.select()
+}
+
+function closePriorityTip() {
+  if (tipSubmitting.value) return
+  tipMode.value = null
+  tipRow.value = null
+  tipValue.value = ''
+  tipSubmitError.value = ''
+}
+
+async function submitPriorityTip() {
+  if (!tipRow.value || !tipMode.value || !tipInputValid.value || tipSubmitting.value) return
+  const row = tipRow.value
+  const mode = tipMode.value
+  const value = tipNumber.value
+  tipSubmitting.value = true
+  tipSubmitError.value = ''
   try {
-    await iqTestAdminAPI.degradeRun(row.id)
-    appStore.showSuccess(t('iqTest.admin.runs.degradeSuccess'))
+    if (mode === 'degrade') {
+      await iqTestAdminAPI.degradeRun(row.id, value)
+      appStore.showSuccess(t('iqTest.admin.runs.degradeSuccess', { increment: value }))
+    } else {
+      await iqTestAdminAPI.restoreRun(row.id, value)
+      appStore.showSuccess(t('iqTest.admin.runs.restoreSuccess', { priority: value }))
+    }
+    tipSubmitting.value = false
+    closePriorityTip()
     await load()
   } catch (error) {
-    appStore.showError(extractApiErrorMessage(error, t('iqTest.admin.runs.degradeFailed')))
+    tipSubmitError.value = extractApiErrorMessage(error, mode === 'degrade' ? t('iqTest.admin.runs.degradeFailed') : t('iqTest.admin.runs.restoreFailed'))
   } finally {
-    degradingId.value = null
+    tipSubmitting.value = false
   }
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!tipMode.value) return
+  const target = event.target as HTMLElement | null
+  if (target && (tipEl.value?.contains(target) || target.closest?.('[data-iq-tip-trigger]'))) return
+  closePriorityTip()
+}
+function onDocumentKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && tipMode.value) closePriorityTip()
+}
+function onViewportChange() {
+  if (tipMode.value) closePriorityTip()
 }
 function askDelete(row: IqTestRun) {
   deleting.value = row
@@ -301,11 +448,21 @@ async function confirmDelete() {
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
 onMounted(async () => {
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('keydown', onDocumentKeyDown)
+  window.addEventListener('resize', onViewportChange)
+  window.addEventListener('scroll', onViewportChange, true)
   await Promise.all([load(), loadTargets()])
   pollTimer = setInterval(() => {
     if (document.hidden) return
     if (runs.value.some(run => run.status === 'running' || run.status === 'queued')) void load()
   }, 10_000)
 })
-onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('keydown', onDocumentKeyDown)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
+})
 </script>

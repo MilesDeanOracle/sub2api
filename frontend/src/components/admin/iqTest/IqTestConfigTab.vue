@@ -26,7 +26,7 @@
           <span class="text-sm text-gray-700 dark:text-gray-300">{{ t('iqTest.admin.config.schedulerEnabled') }}</span>
         </div>
         <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('iqTest.admin.config.schedulerHint') }}</p>
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label class="input-label mb-1.5 block" for="iq-config-concurrency">{{ t('iqTest.admin.config.maxConcurrency') }}</label>
             <input id="iq-config-concurrency" v-model.number="form.max_concurrency" type="number" min="1" max="4" class="input w-full">
@@ -34,6 +34,11 @@
           <div>
             <label class="input-label mb-1.5 block" for="iq-config-timeout">{{ t('iqTest.admin.config.timeout') }}</label>
             <input id="iq-config-timeout" v-model.number="form.run_timeout_seconds" type="number" min="60" max="1800" class="input w-full">
+          </div>
+          <div>
+            <label class="input-label mb-1.5 block" for="iq-config-retries">{{ t('iqTest.admin.config.failureRetries') }}</label>
+            <input id="iq-config-retries" v-model.number="form.max_retries" type="number" min="0" max="10" class="input w-full">
+            <p v-if="maxRetriesError" class="input-error-text mt-1">{{ maxRetriesError }}</p>
           </div>
           <div>
             <label class="input-label mb-1.5 block" for="iq-config-max-output">{{ t('iqTest.admin.config.maxOutputTokens') }}</label>
@@ -44,6 +49,7 @@
             <input id="iq-config-history" v-model.number="form.public_history_limit" type="number" min="1" max="100" class="input w-full">
           </div>
         </div>
+        <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('iqTest.admin.config.failureRetriesHint') }}</p>
         <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('iqTest.admin.config.maxOutputTokensHint') }}</p>
         <div>
           <label class="input-label mb-1.5 block" for="iq-config-base-url">{{ t('iqTest.admin.config.baseUrlOverride') }}</label>
@@ -190,6 +196,7 @@ const form = reactive({
   scheduler_enabled: false,
   max_concurrency: 2,
   run_timeout_seconds: 600,
+  max_retries: 3,
   max_output_tokens: 32768,
   public_history_limit: 24,
   base_url_override: '',
@@ -207,6 +214,11 @@ const visibilityOptions = computed(() => [
   { value: 'all', label: t('iqTest.admin.config.visibilityAll') },
 ])
 
+const maxRetriesError = computed(() => {
+  const value = form.max_retries
+  if (!Number.isInteger(value) || value < 0 || value > 10) return t('iqTest.admin.config.validationRetries')
+  return ''
+})
 const failedRetentionError = computed(() => {
   if (form.cleanup.failed_retention_days > form.cleanup.retention_days) return t('iqTest.admin.config.validationFailedRetention')
   if (form.cleanup.failed_retention_days < 1 || form.cleanup.failed_retention_days > 3650) return t('iqTest.admin.config.validationFailedRetention')
@@ -218,7 +230,7 @@ const perTargetError = computed(() => {
   if (value < 10 || value > 1000) return t('iqTest.admin.config.validationRetentionPerTarget')
   return ''
 })
-const valid = computed(() => !failedRetentionError.value && !perTargetError.value)
+const valid = computed(() => !maxRetriesError.value && !failedRetentionError.value && !perTargetError.value)
 
 const dirty = computed(() => {
   if (!baseline.value) return false
@@ -228,6 +240,7 @@ const dirty = computed(() => {
     form.scheduler_enabled !== b.scheduler_enabled ||
     form.max_concurrency !== b.max_concurrency ||
     form.run_timeout_seconds !== b.run_timeout_seconds ||
+    form.max_retries !== b.max_retries ||
     form.max_output_tokens !== b.max_output_tokens ||
     form.public_history_limit !== b.public_history_limit ||
     form.base_url_override.trim() !== (b.base_url_override || '') ||
@@ -245,6 +258,7 @@ function applyConfig(data: IqTestConfig) {
   form.scheduler_enabled = data.scheduler_enabled
   form.max_concurrency = data.max_concurrency
   form.run_timeout_seconds = data.run_timeout_seconds
+  form.max_retries = data.max_retries
   form.max_output_tokens = data.max_output_tokens
   form.public_history_limit = data.public_history_limit
   form.base_url_override = data.base_url_override || ''
@@ -286,6 +300,7 @@ async function save() {
     scheduler_enabled: form.scheduler_enabled,
     max_concurrency: form.max_concurrency,
     run_timeout_seconds: form.run_timeout_seconds,
+    max_retries: form.max_retries,
     max_output_tokens: form.max_output_tokens,
     public_history_limit: form.public_history_limit,
     base_url_override: form.base_url_override.trim(),

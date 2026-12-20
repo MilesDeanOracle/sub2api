@@ -997,6 +997,7 @@ var ProviderSet = wire.NewSet(
 	NewModelPlazaService,
 	NewContentModerationService,
 	NewAffiliateService,
+	NewAffiliateRebateConversionService,
 	ProvidePaymentConfigService,
 	ProvideRechargeQuickButtonService,
 	ProvidePaymentService,

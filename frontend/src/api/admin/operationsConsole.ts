@@ -1,5 +1,5 @@
 import { apiClient } from '../client'
-import type { GroupPlatform } from '@/types'
+import type { GroupPlatform, PaginatedResponse } from '@/types'
 
 export interface OperationsGroup { id: number; name: string }
 export interface OperationsWallGroup extends OperationsGroup { accounts: OperationsAccount[] }
@@ -39,6 +39,114 @@ export interface GroupCacheRow {
   input_tokens: number; cache_creation_tokens: number; cache_read_tokens: number
   setting: GroupCacheSetting
 }
+export interface AffiliateRebateConversionRule {
+  user_id: number
+  email?: string
+  username?: string
+  enabled: boolean
+  conversion_percent: number
+  probability_percent: number
+  rebate_rate_percent: number
+  created_at: string
+  updated_at: string
+}
+export interface AffiliateRebateConversionRuleInput {
+  enabled: boolean
+  conversion_percent: number
+  probability_percent: number
+}
+export interface AffiliateRebateConversionRuleQuery {
+  page?: number
+  page_size?: number
+  search?: string
+}
+export interface AffiliateRebateUserSummary { id: number; email: string; username: string }
+export type AffiliateRebateConversionSource = 'payment_order' | 'redeem_code' | 'admin_balance'
+export interface AffiliateRebateConversionLog {
+  id: number
+  ledger_id: number
+  inviter_user_id: number
+  inviter_email: string
+  inviter_username: string
+  invitee_user_id: number | null
+  invitee_email: string
+  invitee_username: string
+  source_type: AffiliateRebateConversionSource
+  source_order_id: number | null
+  source_ref_id: number | null
+  original_base_amount: number
+  converted_base_amount: number
+  conversion_percent: number
+  probability_percent: number
+  rebate_rate_percent: number
+  rebate_amount: number
+  created_at: string
+}
+export interface AffiliateRebateConversionLogQuery {
+  page?: number
+  page_size?: number
+  search?: string
+  inviter_user_id?: number
+  source_type?: string
+  start_at?: string
+  end_at?: string
+  timezone?: string
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+export interface AffiliateRebateSimulationInput {
+  user_id?: number
+  conversion_percent: number
+  probability_percent: number
+  count: number
+}
+export type AffiliateRebateSimulationStatus = 'below_threshold' | 'probability_missed' | 'converted' | 'converted_to_zero'
+export type AffiliateRebateSimulationVerdict = 'normal' | 'high' | 'low' | 'insufficient_sample'
+export interface AffiliateRebateSimulationItem {
+  index: number
+  recharge_amount: number
+  conversion_eligible: boolean
+  converted: boolean
+  status: AffiliateRebateSimulationStatus
+  converted_base_amount: number
+  reduction_amount: number
+  conversion_percent: number
+  probability_percent: number
+  rebate_rate_percent: number
+  rebate_amount: number
+}
+export interface AffiliateRebateSimulationSummary {
+  count: number
+  eligible_count: number
+  below_threshold_count: number
+  converted_count: number
+  probability_missed_count: number
+  zero_base_count: number
+  original_base_total: number
+  converted_base_total: number
+  reduction_total: number
+  reduction_rate: number
+  average_recharge_amount: number
+  actual_conversion_rate: number
+  overall_conversion_rate: number
+  configured_conversion_percent: number
+  configured_probability_percent: number
+  probability_deviation_percent: number
+  rebate_rate_percent: number
+  rebate_amount_total: number
+}
+export interface AffiliateRebateSimulationReport {
+  sample_sufficient: boolean
+  verdict: AffiliateRebateSimulationVerdict
+  deviation_percent: number
+  tolerance_percent: number
+}
+export interface AffiliateRebateSimulationResult {
+  user_id?: number
+  items: AffiliateRebateSimulationItem[]
+  summary: AffiliateRebateSimulationSummary
+  report: AffiliateRebateSimulationReport
+}
 const base = '/admin/operations'
 export const operationsApi = {
   async accounts() { return (await apiClient.get<OperationsAccount[]>(`${base}/accounts`)).data },
@@ -63,5 +171,35 @@ export const operationsApi = {
   async status() { return (await apiClient.get<OperationsStatus>(`${base}/status`)).data },
   async run(id: string) { return (await apiClient.get<OperationsResult[]>(`${base}/runs/${id}`)).data },
   async groupCache(query: GroupCacheQuery) { return (await apiClient.get<GroupCachePage>(`${base}/group-cache`, { params: query })).data },
-  async updateGroupCache(id: number, setting: GroupCacheSetting) { return (await apiClient.put<GroupCacheSetting>(`${base}/group-cache/${id}`, setting)).data }
+  async updateGroupCache(id: number, setting: GroupCacheSetting) { return (await apiClient.put<GroupCacheSetting>(`${base}/group-cache/${id}`, setting)).data },
+  async lookupAffiliateRebateUsers(q: string) { return (await apiClient.get<AffiliateRebateUserSummary[]>(`${base}/affiliate-rebate/users/lookup`, { params: { q } })).data },
+  async affiliateRebateRules(query: AffiliateRebateConversionRuleQuery = {}) {
+    return (await apiClient.get<PaginatedResponse<AffiliateRebateConversionRule>>(`${base}/affiliate-rebate/rules`, {
+      params: { page: query.page ?? 1, page_size: query.page_size ?? 20, search: query.search ?? '' },
+    })).data
+  },
+  async saveAffiliateRebateRule(userID: number, input: AffiliateRebateConversionRuleInput) {
+    return (await apiClient.put<AffiliateRebateConversionRule>(`${base}/affiliate-rebate/rules/${userID}`, input)).data
+  },
+  async deleteAffiliateRebateRule(userID: number) {
+    return (await apiClient.delete<{ user_id: number }>(`${base}/affiliate-rebate/rules/${userID}`)).data
+  },
+  async simulateAffiliateRebate(input: AffiliateRebateSimulationInput) {
+    return (await apiClient.post<AffiliateRebateSimulationResult>(`${base}/affiliate-rebate/simulate`, input)).data
+  },
+  async affiliateRebateLogs(query: AffiliateRebateConversionLogQuery = {}) {
+    const params: Record<string, unknown> = {
+      page: query.page ?? 1,
+      page_size: query.page_size ?? 20,
+    }
+    if (query.search) params.search = query.search
+    if (query.inviter_user_id) params.inviter_user_id = query.inviter_user_id
+    if (query.source_type) params.source_type = query.source_type
+    if (query.start_at) params.start_at = query.start_at
+    if (query.end_at) params.end_at = query.end_at
+    if (query.timezone) params.timezone = query.timezone
+    if (query.sort_by) params.sort_by = query.sort_by
+    if (query.sort_order) params.sort_order = query.sort_order
+    return (await apiClient.get<PaginatedResponse<AffiliateRebateConversionLog>>(`${base}/affiliate-rebate/logs`, { params })).data
+  }
 }

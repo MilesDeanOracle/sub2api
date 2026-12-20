@@ -373,6 +373,7 @@ func (s *IQTestService) execute(parent context.Context, run *IQTestRun) {
 	defer cancel()
 	var lost atomic.Bool
 	var requestID string
+	maxRetries := 0
 	heartDone := make(chan struct{})
 	var heartWG sync.WaitGroup
 	heartWG.Add(1)
@@ -413,7 +414,18 @@ func (s *IQTestService) execute(parent context.Context, run *IQTestRun) {
 		}
 		save, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		ok, err := s.repo.FailRun(save, run.ID, run.WorkerToken, code, truncatePelicanMessage(redactPelicanSecrets(message)))
+		safeMessage := truncatePelicanMessage(redactPelicanSecrets(message))
+		if maxRetries > 0 {
+			requeued, err := s.repo.RequeueRun(save, run.ID, run.WorkerToken, code, safeMessage, maxRetries)
+			if err != nil {
+				slog.Warn("iq test requeue failed", "run_id", run.ID, "error", err)
+			} else if requeued {
+				s.publicCache.invalidate()
+				s.signal()
+				return
+			}
+		}
+		ok, err := s.repo.FailRun(save, run.ID, run.WorkerToken, code, safeMessage)
 		if err != nil {
 			slog.Warn("iq test failure update failed", "run_id", run.ID, "error", err)
 		} else if ok {
@@ -441,18 +453,18 @@ func (s *IQTestService) execute(parent context.Context, run *IQTestRun) {
 		}
 		return s.apiKeys.GetByID(ctx, run.APIKeyID)
 	}()
-	health := s.evaluateTargetHealth(group, key, &IQTestTarget{GroupID: run.GroupID})
-	if health != IQTestHealthOK {
-		fail(healthErrorCode(health), healthErrorMessage(health))
-		return
-	}
-
 	cfg, err := s.repo.GetConfig(ctx)
 	if err != nil {
 		if lost.Load() {
 			return
 		}
 		fail("IQ_TEST_INVALID", "IQ test configuration is unavailable")
+		return
+	}
+	maxRetries = cfg.MaxRetries
+	health := s.evaluateTargetHealth(group, key, &IQTestTarget{GroupID: run.GroupID})
+	if health != IQTestHealthOK {
+		fail(healthErrorCode(health), healthErrorMessage(health))
 		return
 	}
 	base := cfg.BaseURLOverride

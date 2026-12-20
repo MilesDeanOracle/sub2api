@@ -26,3 +26,16 @@ func TestMigration276AddsIQTestRunAccountDegraded(t *testing.T) {
 	require.Contains(t, sql, "ADD COLUMN IF NOT EXISTS account_degraded")
 	require.NotContains(t, strings.ToUpper(sql), "ALTER TABLE API_KEYS")
 }
+
+func TestMigration277AddsIQTestRetryConfig(t *testing.T) {
+	content, err := FS.ReadFile("277_iq_test_retry_config.sql")
+	require.NoError(t, err)
+	sql := string(content)
+	require.Contains(t, sql, "ALTER TABLE iq_test_config")
+	require.Contains(t, sql, "ADD COLUMN IF NOT EXISTS max_retries")
+	require.Contains(t, sql, "ALTER TABLE iq_test_runs")
+	require.Contains(t, sql, "ADD COLUMN IF NOT EXISTS retry_count")
+	upper := strings.ToUpper(sql)
+	require.NotContains(t, upper, "ALTER TABLE API_KEYS")
+	require.NotContains(t, upper, "ALTER TABLE SETTINGS")
+}

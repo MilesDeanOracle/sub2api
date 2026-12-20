@@ -59,6 +59,11 @@ type iqTestRepoStub struct {
 	setAccountCalls   int
 	runResult         *IQTestRun
 	degradedAccountID int64
+	restoredAccountID int64
+	requeueResult     bool
+	requeueCalls      int
+	requeueCode       string
+	requeueMaxRetries int
 }
 
 func (r *iqTestRepoStub) GetConfig(context.Context) (*IQTestConfig, error) {
@@ -211,6 +216,16 @@ func (r *iqTestRepoStub) DegradeRunAccount(_ context.Context, accountID int64) e
 	r.degradedAccountID = accountID
 	return nil
 }
+func (r *iqTestRepoStub) RestoreRunAccount(_ context.Context, accountID int64) error {
+	r.restoredAccountID = accountID
+	return nil
+}
+func (r *iqTestRepoStub) RequeueRun(_ context.Context, _ int64, _, code, _ string, maxRetries int) (bool, error) {
+	r.requeueCalls++
+	r.requeueCode = code
+	r.requeueMaxRetries = maxRetries
+	return r.requeueResult, nil
+}
 func (r *iqTestRepoStub) DeleteRun(context.Context, int64) error { return nil }
 func (r *iqTestRepoStub) LatestRunsByTarget(context.Context, []int64) (map[int64]*IQTestRunBrief, error) {
 	return map[int64]*IQTestRunBrief{}, nil
@@ -262,6 +277,7 @@ type iqTestAdminStub struct {
 	userEmail        map[int64]string
 	updatedAccountID int64
 	updatedPriority  *int
+	accountPriority  int
 	updateAccountErr error
 }
 
@@ -291,7 +307,7 @@ func (s *iqTestAdminStub) GetAccountsByIDs(_ context.Context, _ []int64) ([]*Acc
 	return []*Account{}, nil
 }
 func (s *iqTestAdminStub) GetAccount(_ context.Context, id int64) (*Account, error) {
-	return &Account{ID: id}, nil
+	return &Account{ID: id, Priority: s.accountPriority}, nil
 }
 func (s *iqTestAdminStub) UpdateAccount(_ context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
 	if s.updateAccountErr != nil {
@@ -301,8 +317,9 @@ func (s *iqTestAdminStub) UpdateAccount(_ context.Context, id int64, input *Upda
 	if input != nil && input.Priority != nil {
 		p := *input.Priority
 		s.updatedPriority = &p
+		s.accountPriority = p
 	}
-	return &Account{ID: id}, nil
+	return &Account{ID: id, Priority: s.accountPriority}, nil
 }
 
 type iqTestGroupStub struct{ groups []Group }
@@ -659,6 +676,16 @@ func TestIQTestConfigValidation(t *testing.T) {
 	in.BaseURLOverride = "ftp://localhost"
 	require.Error(t, validateIQTestConfigInput(&in))
 	in = base()
+	in.MaxRetries = -1
+	require.Error(t, validateIQTestConfigInput(&in))
+	in = base()
+	in.MaxRetries = 11
+	require.Error(t, validateIQTestConfigInput(&in))
+	in = base()
+	in.MaxRetries = 3
+	require.NoError(t, validateIQTestConfigInput(&in))
+
+	in = base()
 	in.BaseURLOverride = "http://127.0.0.1:8080"
 	require.NoError(t, validateIQTestConfigInput(&in))
 
@@ -737,13 +764,28 @@ func TestIQTestDegradeRunAccount(t *testing.T) {
 	svc, repo, admin, _, _ := newIQTestFixture(t)
 	accountID := int64(45)
 	repo.runResult = &IQTestRun{ID: 77, AccountID: &accountID}
+	admin.accountPriority = 100
 
-	require.NoError(t, svc.DegradeRunAccount(ctx, 77))
+	// Default increment is 20.
+	require.NoError(t, svc.DegradeRunAccount(ctx, 77, 0))
 	require.Equal(t, accountID, admin.updatedAccountID)
 	require.NotNil(t, admin.updatedPriority)
-	require.Equal(t, 999, *admin.updatedPriority)
+	require.Equal(t, 120, *admin.updatedPriority)
 	require.Equal(t, accountID, repo.degradedAccountID)
 
+	// Repeated degrade with a custom increment accumulates.
+	require.NoError(t, svc.DegradeRunAccount(ctx, 77, 10))
+	require.Equal(t, 130, *admin.updatedPriority)
+	require.Error(t, svc.DegradeRunAccount(ctx, 77, -1))
+	require.Error(t, svc.DegradeRunAccount(ctx, 77, 10001))
+
+	// Restore sets the requested priority and clears the degraded flag.
+	require.NoError(t, svc.RestoreRunAccount(ctx, 77, 50))
+	require.Equal(t, 50, *admin.updatedPriority)
+	require.Equal(t, accountID, repo.restoredAccountID)
+	require.Error(t, svc.RestoreRunAccount(ctx, 77, -1))
+
 	repo.runResult = &IQTestRun{ID: 78}
-	require.ErrorIs(t, svc.DegradeRunAccount(ctx, 78), ErrIQTestNoAccount)
+	require.ErrorIs(t, svc.DegradeRunAccount(ctx, 78, 20), ErrIQTestNoAccount)
+	require.ErrorIs(t, svc.RestoreRunAccount(ctx, 78, 50), ErrIQTestNoAccount)
 }

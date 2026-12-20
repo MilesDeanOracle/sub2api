@@ -31,6 +31,7 @@ func registerIQTestAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	g.GET("/runs/:id/content", hd.RunContent)
 	g.PUT("/runs/:id/hidden", hd.SetRunHidden)
 	g.POST("/runs/:id/degrade", hd.DegradeRun)
+	g.POST("/runs/:id/restore", hd.RestoreRun)
 	g.PUT("/targets/:id/pin", hd.PinRun)
 	g.DELETE("/runs/:id", hd.DeleteRun)
 	g.GET("/models", hd.Models)

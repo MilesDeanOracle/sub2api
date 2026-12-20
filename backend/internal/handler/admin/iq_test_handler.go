@@ -243,7 +243,35 @@ func (h *IQTestHandler) DegradeRun(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DegradeRunAccount(c.Request.Context(), id); err != nil {
+	var in struct {
+		Increment int `json:"increment"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.BadRequest(c, "Invalid degrade request")
+			return
+		}
+	}
+	if err := h.svc.DegradeRunAccount(c.Request.Context(), id, in.Increment); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"ok": true})
+}
+
+func (h *IQTestHandler) RestoreRun(c *gin.Context) {
+	id, ok := iqTestID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Priority *int `json:"priority"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || in.Priority == nil {
+		response.BadRequest(c, "Invalid restore request")
+		return
+	}
+	if err := h.svc.RestoreRunAccount(c.Request.Context(), id, *in.Priority); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}

@@ -29,6 +29,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'pelican', name: 'OperationsPelican', component: () => import('@/views/operations/OperationsWallView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'operationsConsole.wall' } },
       { path: 'config', name: 'OperationsConfig', component: () => import('@/views/operations/OperationsConfigView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'operationsConsole.config' } },
       { path: 'group-cache', name: 'OperationsGroupCache', component: () => import('@/views/operations/OperationsGroupCacheView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'operationsConsole.groupCache' } },
+      { path: 'affiliate-rebate', name: 'OperationsAffiliateRebate', component: () => import('@/views/operations/OperationsAffiliateRebateView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'operationsConsole.affiliateRebate' } },
       { path: 'account-maintenance', name: 'OperationsAccountMaintenance', component: () => import('@/views/operations/OperationsAccountMaintenanceView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'operationsConsole.accountMaintenance' } },
       {
         path: 'rewards', name: 'OperationsRewards',

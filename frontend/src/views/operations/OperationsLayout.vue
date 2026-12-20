@@ -19,6 +19,7 @@ const nav = [
   { path: '/operations/pelican', key: 'wall', icon: 'grid', hint: 'retention' },
   { path: '/operations/config', key: 'config', icon: 'cog', hint: 'pool' },
   { path: '/operations/group-cache', key: 'groupCache', icon: 'database', hint: 'groupCacheHint' },
+  { path: '/operations/affiliate-rebate', key: 'affiliateRebate', icon: 'users', hint: 'affiliateRebateHint' },
   { path: '/operations/account-maintenance', key: 'accountMaintenance', icon: 'server', hint: 'accountMaintenanceHint' }
 ] as const
 const rewardNav = [

@@ -24,7 +24,7 @@ func NewIQTestRepository(db *sql.DB) service.IQTestRepository {
 
 type iqTestScanner interface{ Scan(...any) error }
 
-const iqTestConfigColumns = `id, feature_enabled, visibility, scheduler_enabled, max_concurrency, run_timeout_seconds, max_output_tokens, public_history_limit, base_url_override, cleanup_enabled, cleanup_interval_hours, retention_days, failed_retention_days, retention_per_target, last_cleanup_at, last_cleanup_deleted, last_cleanup_error, prompt, prompt_mode, prompt_variants, prompt_version, prompt_updated_at, prompt_updated_by, version, updated_by, updated_at`
+const iqTestConfigColumns = `id, feature_enabled, visibility, scheduler_enabled, max_concurrency, run_timeout_seconds, max_retries, max_output_tokens, public_history_limit, base_url_override, cleanup_enabled, cleanup_interval_hours, retention_days, failed_retention_days, retention_per_target, last_cleanup_at, last_cleanup_deleted, last_cleanup_error, prompt, prompt_mode, prompt_variants, prompt_version, prompt_updated_at, prompt_updated_by, version, updated_by, updated_at`
 
 func scanIQTestConfig(row iqTestScanner) (*service.IQTestConfig, error) {
 	var c service.IQTestConfig
@@ -32,7 +32,7 @@ func scanIQTestConfig(row iqTestScanner) (*service.IQTestConfig, error) {
 	var variants []byte
 	if err := row.Scan(
 		&id, &c.FeatureEnabled, &c.Visibility, &c.SchedulerEnabled, &c.MaxConcurrency,
-		&c.RunTimeoutSeconds, &c.MaxOutputTokens, &c.PublicHistoryLimit, &c.BaseURLOverride,
+		&c.RunTimeoutSeconds, &c.MaxRetries, &c.MaxOutputTokens, &c.PublicHistoryLimit, &c.BaseURLOverride,
 		&c.CleanupEnabled, &c.CleanupIntervalHours, &c.RetentionDays, &c.FailedRetentionDays, &c.RetentionPerTarget,
 		&c.LastCleanupAt, &c.LastCleanupDeleted, &c.LastCleanupError,
 		&c.Prompt, &c.PromptMode, &variants, &c.PromptVersion, &c.PromptUpdatedAt, &c.PromptUpdatedBy,
@@ -63,13 +63,13 @@ func (r *iqTestRepository) UpdateConfig(ctx context.Context, cfg *service.IQTest
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE iq_test_config SET
 			feature_enabled=$2, visibility=$3, scheduler_enabled=$4, max_concurrency=$5,
-			run_timeout_seconds=$6, max_output_tokens=$7, public_history_limit=$8, base_url_override=$9,
-			cleanup_enabled=$10, cleanup_interval_hours=$11, retention_days=$12,
-			failed_retention_days=$13, retention_per_target=$14,
-			version=version+1, updated_by=$15, updated_at=now()
+			run_timeout_seconds=$6, max_retries=$7, max_output_tokens=$8, public_history_limit=$9, base_url_override=$10,
+			cleanup_enabled=$11, cleanup_interval_hours=$12, retention_days=$13,
+			failed_retention_days=$14, retention_per_target=$15,
+			version=version+1, updated_by=$16, updated_at=now()
 		WHERE id=1 AND version=$1`,
 		cfg.Version, cfg.FeatureEnabled, cfg.Visibility, cfg.SchedulerEnabled, cfg.MaxConcurrency,
-		cfg.RunTimeoutSeconds, cfg.MaxOutputTokens, cfg.PublicHistoryLimit, cfg.BaseURLOverride,
+		cfg.RunTimeoutSeconds, cfg.MaxRetries, cfg.MaxOutputTokens, cfg.PublicHistoryLimit, cfg.BaseURLOverride,
 		cfg.CleanupEnabled, cfg.CleanupIntervalHours, cfg.RetentionDays,
 		cfg.FailedRetentionDays, cfg.RetentionPerTarget, cfg.UpdatedBy,
 	)
@@ -455,12 +455,12 @@ func (r *iqTestRepository) HasActiveRun(ctx context.Context, targetID int64) (bo
 	return active, err
 }
 
-const iqTestRunColumns = `r.id,r.target_id,r.group_id,r.api_key_id,r.account_id,r.account_degraded,r.trigger_type,r.trigger_key,r.triggered_by,r.status,r.protocol,r.model,r.reasoning_effort,r.actual_prompt,r.prompt_version,r.pool_slot,r.worker_token,r.heartbeat_at,r.deadline_at,r.queued_at,r.started_at,r.finished_at,r.first_text_ms,r.first_reasoning_ms,r.ttft_ms,r.duration_ms,r.input_tokens,r.output_tokens,r.reasoning_tokens,r.tps,r.html_bytes,r.error_code,r.error_message,r.hidden,r.created_at,r.updated_at`
+const iqTestRunColumns = `r.id,r.target_id,r.group_id,r.api_key_id,r.account_id,r.account_degraded,r.retry_count,r.trigger_type,r.trigger_key,r.triggered_by,r.status,r.protocol,r.model,r.reasoning_effort,r.actual_prompt,r.prompt_version,r.pool_slot,r.worker_token,r.heartbeat_at,r.deadline_at,r.queued_at,r.started_at,r.finished_at,r.first_text_ms,r.first_reasoning_ms,r.ttft_ms,r.duration_ms,r.input_tokens,r.output_tokens,r.reasoning_tokens,r.tps,r.html_bytes,r.error_code,r.error_message,r.hidden,r.created_at,r.updated_at`
 
 func scanIQTestRun(row iqTestScanner) (*service.IQTestRun, error) {
 	var v service.IQTestRun
 	if err := row.Scan(
-		&v.ID, &v.TargetID, &v.GroupID, &v.APIKeyID, &v.AccountID, &v.AccountDegraded, &v.TriggerType, &v.TriggerKey, &v.TriggeredBy,
+		&v.ID, &v.TargetID, &v.GroupID, &v.APIKeyID, &v.AccountID, &v.AccountDegraded, &v.RetryCount, &v.TriggerType, &v.TriggerKey, &v.TriggeredBy,
 		&v.Status, &v.Protocol, &v.Model, &v.ReasoningEffort, &v.ActualPrompt, &v.PromptVersion,
 		&v.PoolSlot, &v.WorkerToken, &v.HeartbeatAt, &v.DeadlineAt, &v.QueuedAt, &v.StartedAt,
 		&v.FinishedAt, &v.FirstTextMs, &v.FirstReasoningMs, &v.TTFTMs, &v.DurationMs,
@@ -558,6 +558,7 @@ func (r *iqTestRepository) CompleteRun(ctx context.Context, run *service.IQTestR
 			first_text_ms=$3, first_reasoning_ms=$4, ttft_ms=$5, duration_ms=$6,
 			input_tokens=$7, output_tokens=$8, reasoning_tokens=$9, tps=$10, html_bytes=$11,
 			account_id=$12,
+			account_degraded=EXISTS (SELECT 1 FROM iq_test_runs r2 WHERE r2.account_id=$12 AND r2.account_degraded=true),
 			error_code='', error_message='', updated_at=now()
 		WHERE id=$1 AND worker_token=$2 AND status='running'`,
 		run.ID, run.WorkerToken, run.FirstTextMs, run.FirstReasoningMs, run.TTFTMs, run.DurationMs,
@@ -592,7 +593,14 @@ func (r *iqTestRepository) FailRun(ctx context.Context, id int64, token, code, m
 }
 
 func (r *iqTestRepository) SetRunAccount(ctx context.Context, id int64, accountID int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_id=$2, updated_at=now() WHERE id=$1 AND account_id IS NULL`, id, accountID)
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE iq_test_runs SET account_id=$2,
+			account_degraded=EXISTS (
+				SELECT 1 FROM iq_test_runs r2
+				WHERE r2.account_id=$2 AND r2.account_degraded=true AND r2.id<>$1
+			),
+			updated_at=now()
+		WHERE id=$1 AND account_id IS NULL`, id, accountID)
 	return err
 }
 
@@ -667,6 +675,40 @@ func (r *iqTestRepository) GetRunContent(ctx context.Context, runID int64) (stri
 func (r *iqTestRepository) DegradeRunAccount(ctx context.Context, accountID int64) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_degraded=true, updated_at=now() WHERE account_id=$1`, accountID)
 	return err
+}
+
+func (r *iqTestRepository) RestoreRunAccount(ctx context.Context, accountID int64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_degraded=false, updated_at=now() WHERE account_id=$1`, accountID)
+	return err
+}
+
+func (r *iqTestRepository) RequeueRun(ctx context.Context, id int64, token, code, message string, maxRetries int) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var retryCount int
+	if err := tx.QueryRowContext(ctx, `SELECT retry_count FROM iq_test_runs WHERE id=$1 AND worker_token=$2 AND status='running' FOR UPDATE`, id, token).Scan(&retryCount); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if retryCount >= maxRetries {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE iq_test_runs SET status='queued', retry_count=retry_count+1, pool_slot=NULL,
+			worker_token='', heartbeat_at=NULL, deadline_at=NULL,
+			error_code=$2, error_message=$3, updated_at=now()
+		WHERE id=$1`, id, code, message); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *iqTestRepository) SetRunHidden(ctx context.Context, id int64, hidden bool) error {

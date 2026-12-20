@@ -233,6 +233,8 @@ type AffiliateService struct {
 	settingService       *SettingService
 	authCacheInvalidator APIKeyAuthCacheInvalidator
 	billingCacheService  *BillingCacheService
+	// rebateConversionRoll is a test seam for the per-accrual lottery roll.
+	rebateConversionRoll func() float64
 }
 
 func NewAffiliateService(repo AffiliateRepository, settingService *SettingService, authCacheInvalidator APIKeyAuthCacheInvalidator, billingCacheService *BillingCacheService) *AffiliateService {
@@ -336,10 +338,27 @@ func (s *AffiliateService) BindInviterByCode(ctx context.Context, userID int64, 
 }
 
 func (s *AffiliateService) AccrueInviteRebate(ctx context.Context, inviteeUserID int64, baseRechargeAmount float64) (float64, error) {
-	return s.AccrueInviteRebateForOrder(ctx, inviteeUserID, baseRechargeAmount, nil)
+	return s.AccrueInviteRebateWithSource(ctx, inviteeUserID, baseRechargeAmount, AffiliateRebateSource{
+		Type: AffiliateRebateSourceAdminBalance,
+	})
+}
+
+func (s *AffiliateService) AccrueInviteRebateWithSource(ctx context.Context, inviteeUserID int64, baseRechargeAmount float64, source AffiliateRebateSource) (float64, error) {
+	return s.accrueInviteRebate(ctx, inviteeUserID, baseRechargeAmount, source)
 }
 
 func (s *AffiliateService) AccrueInviteRebateForOrder(ctx context.Context, inviteeUserID int64, baseRechargeAmount float64, sourceOrderID *int64) (float64, error) {
+	source := AffiliateRebateSource{
+		Type:    AffiliateRebateSourcePaymentOrder,
+		OrderID: sourceOrderID,
+	}
+	if sourceOrderID == nil {
+		source.Type = AffiliateRebateSourceAdminBalance
+	}
+	return s.accrueInviteRebate(ctx, inviteeUserID, baseRechargeAmount, source)
+}
+
+func (s *AffiliateService) accrueInviteRebate(ctx context.Context, inviteeUserID int64, baseRechargeAmount float64, source AffiliateRebateSource) (float64, error) {
 	if s == nil || s.repo == nil {
 		return 0, nil
 	}
@@ -374,7 +393,18 @@ func (s *AffiliateService) AccrueInviteRebateForOrder(ctx context.Context, invit
 	}
 
 	rebateRatePercent := s.resolveRebateRatePercent(ctx, inviterSummary)
-	rebate := roundTo(baseRechargeAmount*(rebateRatePercent/100), 8)
+	effectiveBase, conversion, err := s.maybeConvertAffiliateRebateBase(
+		ctx,
+		*inviteeSummary.InviterID,
+		inviteeUserID,
+		baseRechargeAmount,
+		rebateRatePercent,
+		source,
+	)
+	if err != nil {
+		return 0, err
+	}
+	rebate := roundTo(effectiveBase*(rebateRatePercent/100), 8)
 	if rebate <= 0 {
 		return 0, nil
 	}
@@ -400,7 +430,16 @@ func (s *AffiliateService) AccrueInviteRebateForOrder(ctx context.Context, invit
 		freezeHours = s.settingService.GetAffiliateRebateFreezeHours(ctx)
 	}
 
-	applied, err := s.repo.AccrueQuota(ctx, *inviteeSummary.InviterID, inviteeUserID, rebate, freezeHours, sourceOrderID)
+	var applied bool
+	if conversion != nil {
+		if conversionRepo := s.conversionRepository(); conversionRepo != nil {
+			applied, err = conversionRepo.AccrueQuotaWithConversion(ctx, *inviteeSummary.InviterID, inviteeUserID, rebate, freezeHours, source.OrderID, conversion)
+		} else {
+			applied, err = s.repo.AccrueQuota(ctx, *inviteeSummary.InviterID, inviteeUserID, rebate, freezeHours, source.OrderID)
+		}
+	} else {
+		applied, err = s.repo.AccrueQuota(ctx, *inviteeSummary.InviterID, inviteeUserID, rebate, freezeHours, source.OrderID)
+	}
 	if err != nil {
 		return 0, err
 	}

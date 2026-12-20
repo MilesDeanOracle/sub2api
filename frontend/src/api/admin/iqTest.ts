@@ -122,6 +122,7 @@ export interface IqTestConfig {
   scheduler_enabled: boolean
   max_concurrency: number
   run_timeout_seconds: number
+  max_retries: number
   max_output_tokens: number
   public_history_limit: number
   base_url_override: string
@@ -148,6 +149,7 @@ export interface IqTestConfigInput {
   scheduler_enabled: boolean
   max_concurrency: number
   run_timeout_seconds: number
+  max_retries: number
   max_output_tokens: number
   public_history_limit: number
   base_url_override: string
@@ -271,8 +273,11 @@ export const iqTestAdminAPI = {
   async setRunHidden(id: number, hidden: boolean): Promise<void> {
     await apiClient.put(`/admin/iq-test/runs/${id}/hidden`, { hidden })
   },
-  async degradeRun(id: number): Promise<void> {
-    await apiClient.post(`/admin/iq-test/runs/${id}/degrade`)
+  async degradeRun(id: number, increment = 20): Promise<void> {
+    await apiClient.post(`/admin/iq-test/runs/${id}/degrade`, { increment })
+  },
+  async restoreRun(id: number, priority: number): Promise<void> {
+    await apiClient.post(`/admin/iq-test/runs/${id}/restore`, { priority })
   },
   async pinRun(targetId: number, runId: number | null): Promise<void> {
     await apiClient.put(`/admin/iq-test/targets/${targetId}/pin`, { run_id: runId })
