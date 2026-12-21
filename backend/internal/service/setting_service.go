@@ -402,6 +402,19 @@ func (s *SettingService) SetOnUpdateCallback(callback func()) {
 	s.onUpdate = callback
 }
 
+// NotifyPublicSettingsChanged triggers the registered update callback so caches
+// derived from public settings (notably the embedded frontend HTML cache that
+// injects window.__APP_CONFIG__) are invalidated when feature state stored
+// outside the settings table changes, such as iq_test_config.
+func (s *SettingService) NotifyPublicSettingsChanged() {
+	if s == nil {
+		return
+	}
+	if s.onUpdate != nil {
+		s.onUpdate()
+	}
+}
+
 // SubscribeChannelMonitorRuntime registers a listener that is invoked after
 // settings are successfully persisted (and process caches refreshed).
 // Used by ChannelMonitorRunner / ChannelMonitorV2Aggregator for immediate

@@ -118,7 +118,7 @@ func TestProbeCycle_InFlightHeldDuringRetry(t *testing.T) {
 
 	// ticker 再次触发（直接调 fire 模拟）：in-flight 被占，整轮跳过。
 	task := runnerTaskPtr(r, 3)
-	r.fire(context.Background(), task)
+	r.fire(context.Background(), task, false)
 	time.Sleep(100 * time.Millisecond)
 	if got := svc.probeCallsSnapshot(); got != 1 {
 		t.Fatalf("in-flight skip failed: probe called %d times", got)

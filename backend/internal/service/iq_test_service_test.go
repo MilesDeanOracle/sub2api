@@ -366,6 +366,13 @@ type iqTestSettingStub struct{ url string }
 
 func (s *iqTestSettingStub) GetFrontendURL(context.Context) string { return s.url }
 
+type iqTestNotifyingSettingStub struct {
+	iqTestSettingStub
+	notifyCount int
+}
+
+func (s *iqTestNotifyingSettingStub) NotifyPublicSettingsChanged() { s.notifyCount++ }
+
 type iqTestPelicanStub struct {
 	base string
 	src  string
@@ -695,6 +702,24 @@ func TestIQTestConfigValidation(t *testing.T) {
 	in = base()
 	_, err := svc.UpdateConfig(ctx, in, 1)
 	require.ErrorIs(t, err, ErrIQTestVersionConflict)
+}
+
+func TestIQTestUpdateConfigNotifiesPublicSettingsCacheInvalidation(t *testing.T) {
+	ctx := context.Background()
+	svc, repo, _, _, _ := newIQTestFixture(t)
+	repo.cfg = &IQTestConfig{Version: 1, Prompt: IQTestDefaultPrompt, PromptMode: IQTestPromptModeFixed, PromptVersion: 1}
+	settingsStub := &iqTestNotifyingSettingStub{iqTestSettingStub: iqTestSettingStub{url: "https://frontend.example.com"}}
+	svc.settings = settingsStub
+	view, err := svc.UpdateConfig(ctx, IQTestConfigInput{
+		FeatureEnabled: true, Visibility: "all", SchedulerEnabled: true,
+		MaxConcurrency: 2, RunTimeoutSeconds: 600, MaxRetries: 3, MaxOutputTokens: 32768, PublicHistoryLimit: 24,
+		Cleanup: IQTestCleanupConfigInput{Enabled: true, IntervalHours: 24, RetentionDays: 30, FailedRetentionDays: 7, RetentionPerTarget: 50},
+		Version: 1,
+	}, 1)
+	require.NoError(t, err)
+	require.True(t, view.FeatureEnabled)
+	require.Equal(t, "all", view.Visibility)
+	require.Equal(t, 1, settingsStub.notifyCount, "public settings HTML cache must be invalidated")
 }
 
 func TestIQTestAutoCleanupTrigger(t *testing.T) {

@@ -937,6 +937,7 @@ const adminNavItems = computed((): NavItem[] => {
     if (flagChannelMonitor()) filtered.push(monitor)
     filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon })
     filtered.push(...applyFeatureFlags(channelNavItems()))
+    if (flagIqTest()) filtered.push({ path: '/iq-test', label: t('nav.iqTest'), icon: IqTestIcon })
     if (flagMCP()) filtered.push({ path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon })
     filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
     for (const cm of customMenuItemsForAdmin.value) {

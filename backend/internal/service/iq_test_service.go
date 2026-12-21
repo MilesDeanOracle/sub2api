@@ -341,6 +341,9 @@ func (s *IQTestService) UpdateConfig(ctx context.Context, in IQTestConfigInput, 
 	}
 	s.setFeatureCache(updated.FeatureEnabled, updated.Visibility)
 	s.publicCache.invalidate()
+	if notifier, ok := s.settings.(interface{ NotifyPublicSettingsChanged() }); ok {
+		notifier.NotifyPublicSettingsChanged()
+	}
 	return s.configView(ctx, updated), nil
 }
 

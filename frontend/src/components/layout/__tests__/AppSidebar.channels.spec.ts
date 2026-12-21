@@ -77,6 +77,38 @@ describe('channel navigation', () => {
     expect(links().includes('/admin/channels/monitor')).toBe(isAdmin)
   })
 
+  it('shows the user IQ test entry in simple mode when enabled', async () => {
+    auth.isAdmin = true
+    auth.isSimpleMode = true
+    app.cachedPublicSettings = {
+      available_channels_enabled: true,
+      channel_monitor_enabled: true,
+      iq_test_enabled: true,
+      iq_test_visibility: 'all'
+    }
+    const adminLinks = renderLinks()
+    expect(adminLinks()).toContain('/iq-test')
+    expect(adminLinks()).toContain('/admin/iq-test')
+
+    auth.isAdmin = false
+    app.cachedPublicSettings = {
+      available_channels_enabled: true,
+      channel_monitor_enabled: true,
+      iq_test_enabled: true,
+      iq_test_visibility: 'all'
+    }
+    expect(adminLinks()).toContain('/iq-test')
+
+    app.cachedPublicSettings = {
+      available_channels_enabled: true,
+      channel_monitor_enabled: true,
+      iq_test_enabled: true,
+      iq_test_visibility: 'admin'
+    }
+    await nextTick()
+    expect(adminLinks()).not.toContain('/iq-test')
+  })
+
   it('keeps one copy of each link in the full admin sidebar', () => {
     auth.isSimpleMode = false
     const links = renderLinks()
