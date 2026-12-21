@@ -54,6 +54,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 	cleanup := provideCleanup(
 		nil, // ActivityService
 		nil, // operations console runner
+		nil, // iqTest
 		nil, // entClient
 		nil, // redis
 		&service.OpsMetricsCollector{},
@@ -111,5 +112,6 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 
 	require.NotPanics(t, func() {
 		cleanup()
+		cleanup() // idempotent across drain + final cleanup
 	})
 }
