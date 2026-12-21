@@ -41,6 +41,6 @@ func pauseDepletedLotteryTx(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func lotteryTiersLocked(ctx context.Context, db activityAccountingDB) (bool, error) {
-	return activitystore.LotteryTiersLocked(ctx, db)
+func lotteryTiersLockState(ctx context.Context, db activityAccountingDB) (activitystore.LotteryTierLockState, error) {
+	return activitystore.LotteryTiersLockState(ctx, db)
 }

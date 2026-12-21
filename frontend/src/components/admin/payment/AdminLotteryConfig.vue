@@ -109,7 +109,12 @@
               <p class="section-copy">{{ t('operationsConsole.lotteryConfig.tiersHelp') }}</p>
               <p v-if="hasLegacyPool" class="section-copy" role="status">{{ t('operationsConsole.lotteryConfig.legacyPool') }}</p>
               <button type="button" data-testid="lottery-use-defaults" class="action-secondary lottery-defaults" :disabled="saving || accounting?.tiers_locked" @click="useDefaultTiers">{{ t('operationsConsole.lotteryConfig.useDefaults') }}</button>
-              <p v-if="accounting?.tiers_locked" class="section-copy" role="status">{{ t('operationsConsole.lotteryConfig.tiersLocked') }}</p>
+              <p v-if="accounting?.tiers_locked" class="section-copy" role="status">
+                {{ t('operationsConsole.lotteryConfig.tiersLocked') }}
+                <span v-if="lockReasons.length" data-testid="lottery-lock-reasons" class="block">
+                  <strong>{{ t('operationsConsole.lotteryConfig.lockReasons') }}</strong>{{ lockReasons.join(' · ') }}
+                </span>
+              </p>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs">
                   <caption class="sr-only">{{ t('operationsConsole.lotteryConfig.tiersSection') }}</caption>
@@ -426,6 +431,21 @@ const defaultTiers: LotteryTierForm[] = [
   { position: 8, reward_usd: 50, weight: 1 },
 ]
 const hasLegacyPool = computed(() => accounting.value?.tiers.some((tier) => tier.weight === 0) ?? false)
+const lockReasons = computed(() => {
+  const current = accounting.value
+  if (!current?.tiers_locked) return []
+  const reasons: string[] = []
+  if ((current.open_windows ?? 0) > 0) {
+    reasons.push(t('operationsConsole.lotteryConfig.lockOpenWindows', { count: current.open_windows }))
+  }
+  if ((current.outstanding_tickets ?? 0) > 0) {
+    reasons.push(t('operationsConsole.lotteryConfig.lockOutstandingTickets', { count: current.outstanding_tickets }))
+  }
+  if ((current.pending_grant_orders ?? 0) > 0) {
+    reasons.push(t('operationsConsole.lotteryConfig.lockPendingGrantOrders', { count: current.pending_grant_orders }))
+  }
+  return reasons
+})
 function useDefaultTiers() {
   if (!form.value || saving.value || accounting.value?.tiers_locked) return
   form.value.tiers = defaultTiers.map((tier) => ({ ...tier }))

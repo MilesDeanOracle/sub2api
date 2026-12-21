@@ -77,6 +77,8 @@ export interface AdminLotteryTier {
 
 export interface AdminLotteryConfig {
   outstanding_tickets?: number
+  open_windows?: number
+  pending_grant_orders?: number
   expected_liability_cents?: number
   tiers_locked?: boolean
   enabled: boolean

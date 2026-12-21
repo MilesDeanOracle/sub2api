@@ -101,4 +101,24 @@ describe('AdminLotteryConfig probability test', () => {
     await wrapper.get('#lottery-weight-1').setValue('9000')
     expect(wrapper.find('[data-testid="lottery-test-results"]').exists()).toBe(false)
   })
+
+  it('shows exact lock reasons while prizes are locked', async () => {
+    mocks.config.mockResolvedValueOnce({
+      ...config,
+      enabled: false,
+      tiers_locked: true,
+      open_windows: 1,
+      outstanding_tickets: 10,
+      pending_grant_orders: 2,
+    })
+    const wrapper = mount(AdminLotteryConfig, options)
+    await flushPromises()
+
+    expect(wrapper.get('#lottery-reward-1').attributes('disabled')).toBeDefined()
+    const reasons = wrapper.get('[data-testid="lottery-lock-reasons"]')
+    expect(reasons.text()).toContain('operationsConsole.lotteryConfig.lockReasons')
+    expect(reasons.text()).toContain('operationsConsole.lotteryConfig.lockOpenWindows')
+    expect(reasons.text()).toContain('operationsConsole.lotteryConfig.lockOutstandingTickets')
+    expect(reasons.text()).toContain('operationsConsole.lotteryConfig.lockPendingGrantOrders')
+  })
 })

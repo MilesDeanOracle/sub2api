@@ -319,10 +319,42 @@ func LotterySyncUserIDs(ctx context.Context, tx Tx, earliest time.Time, limit in
 	return out, rows.Err()
 }
 
+type LotteryTierLockState struct {
+	OpenWindows        int64
+	OutstandingTickets int64
+	PendingGrantOrders int64
+}
+
+func (s LotteryTierLockState) Locked() bool {
+	return s.OpenWindows > 0 || s.OutstandingTickets > 0 || s.PendingGrantOrders > 0
+}
+
+// LotteryTiersLockState reports the exact reasons prize rules are locked.
+// Pending grants only count orders eligible for the current lottery audience,
+// matching LotterySyncUserIDs and syncUserLotteryTx; otherwise orders from
+// users outside the audience could lock the prize pool forever.
+func LotteryTiersLockState(ctx context.Context, tx Tx) (LotteryTierLockState, error) {
+	var state LotteryTierLockState
+	err := Scan(ctx, tx, `SELECT
+ COALESCE((SELECT COUNT(*) FROM activity_lottery_windows WHERE closed_at IS NULL), 0),
+ COALESCE((SELECT SUM(GREATEST(n, 0)) FROM (SELECT SUM(delta_tickets) n FROM activity_lottery_ticket_ledger GROUP BY user_id) x), 0),
+ COALESCE((SELECT COUNT(*) FROM payment_orders o
+   WHERE o.order_type = 'balance'
+     AND o.status IN ('COMPLETED', 'PARTIALLY_REFUNDED')
+     AND COALESCE(NULLIF(UPPER(TRIM(o.provider_snapshot->>'currency')), ''), 'CNY') = 'CNY'
+     AND activity_audience_allowed('lottery', o.user_id)
+     AND EXISTS (
+       SELECT 1 FROM activity_lottery_windows w
+       WHERE COALESCE(o.completed_at, o.paid_at) >= w.opened_at
+         AND (w.closed_at IS NULL OR COALESCE(o.completed_at, o.paid_at) < w.closed_at)
+         AND o.pay_amount * 100 >= w.unit_pay_cents
+     )
+     AND NOT EXISTS (SELECT 1 FROM activity_lottery_orders lo WHERE lo.order_id = o.id)
+ ), 0)`, nil, &state.OpenWindows, &state.OutstandingTickets, &state.PendingGrantOrders)
+	return state, err
+}
+
 func LotteryTiersLocked(ctx context.Context, tx Tx) (bool, error) {
-	var locked bool
-	err := Scan(ctx, tx, `SELECT EXISTS(SELECT 1 FROM activity_lottery_windows WHERE closed_at IS NULL)
- OR EXISTS(SELECT 1 FROM activity_lottery_ticket_ledger GROUP BY user_id HAVING SUM(delta_tickets)>0)
- OR EXISTS(SELECT 1 FROM payment_orders o JOIN activity_lottery_windows w ON COALESCE(o.completed_at,o.paid_at)>=w.opened_at AND (w.closed_at IS NULL OR COALESCE(o.completed_at,o.paid_at)<w.closed_at) WHERE o.order_type='balance' AND o.status IN ('COMPLETED','PARTIALLY_REFUNDED') AND o.pay_amount*100>=w.unit_pay_cents AND COALESCE(NULLIF(UPPER(TRIM(o.provider_snapshot->>'currency')),''),'CNY')='CNY' AND NOT EXISTS(SELECT 1 FROM activity_lottery_orders lo WHERE lo.order_id=o.id))`, nil, &locked)
-	return locked, err
+	state, err := LotteryTiersLockState(ctx, tx)
+	return state.Locked(), err
 }

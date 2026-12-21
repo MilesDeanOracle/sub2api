@@ -27,6 +27,23 @@ SELECT kind,state,COUNT(*) AS count,SUM(amount_cents) AS reward_cents,SUM(debt_c
 FROM activity_reward_recoveries GROUP BY kind,state;
 SELECT COALESCE(SUM(GREATEST(net,0)),0) AS outstanding_tickets
 FROM (SELECT user_id,SUM(delta_tickets) AS net FROM activity_lottery_ticket_ledger GROUP BY user_id) t;
+-- Exact reasons lottery prize/weight edits are locked (mirrors LotteryTiersLockState).
+SELECT
+  (SELECT COUNT(*) FROM activity_lottery_windows WHERE closed_at IS NULL) AS lottery_open_windows,
+  COALESCE((SELECT SUM(GREATEST(net,0)) FROM (SELECT user_id,SUM(delta_tickets) AS net FROM activity_lottery_ticket_ledger GROUP BY user_id) t),0) AS lottery_outstanding_tickets,
+  (SELECT COUNT(*) FROM payment_orders o
+   WHERE o.order_type='balance'
+     AND o.status IN ('COMPLETED','PARTIALLY_REFUNDED')
+     AND COALESCE(NULLIF(UPPER(TRIM(o.provider_snapshot->>'currency')),''),'CNY')='CNY'
+     AND activity_audience_allowed('lottery', o.user_id)
+     AND EXISTS (
+       SELECT 1 FROM activity_lottery_windows w
+       WHERE COALESCE(o.completed_at,o.paid_at)>=w.opened_at
+         AND (w.closed_at IS NULL OR COALESCE(o.completed_at,o.paid_at)<w.closed_at)
+         AND o.pay_amount*100>=w.unit_pay_cents
+     )
+     AND NOT EXISTS (SELECT 1 FROM activity_lottery_orders lo WHERE lo.order_id=o.id)
+  ) AS lottery_pending_grant_orders;
 -- Budget accounting is gross: recovered rewards do not reopen spent budget.
 SELECT * FROM activity_lottery_config;
 ROLLBACK;

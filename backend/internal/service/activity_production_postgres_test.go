@@ -344,6 +344,45 @@ func TestActivityProductionPostgres(t *testing.T) {
 		_, err = f.service.UpdateAdminLotteryConfig(f.ctx, 99, *config)
 		require.Error(t, err)
 	})
+	t.Run("non-audience orders do not lock prize edits", func(t *testing.T) {
+		f := newActivityProductionFixture(t)
+		f.exec(`DELETE FROM payment_orders WHERE id=100;
+			INSERT INTO users(id) VALUES(2);
+			INSERT INTO payment_orders(id,user_id,amount,pay_amount,status,order_type,paid_at,completed_at,expires_at)
+			VALUES(200,2,50,50,'COMPLETED','balance',NOW(),NOW(),NOW());
+			UPDATE activity_audiences SET mode='selected',user_ids=ARRAY[1]::bigint[] WHERE kind='lottery';
+			UPDATE activity_lottery_windows SET closed_at=NOW();
+			UPDATE activity_lottery_config SET enabled=false;`)
+		config, err := f.service.AdminLotteryConfig(f.ctx)
+		require.NoError(t, err)
+		require.False(t, config.TiersLocked)
+		require.Zero(t, config.OpenWindows)
+		require.Zero(t, config.OutstandingTickets)
+		require.Zero(t, config.PendingGrantOrders)
+		config.Tiers[0].Weight++
+		_, err = f.service.UpdateAdminLotteryConfig(f.ctx, 99, *config)
+		require.NoError(t, err)
+	})
+	t.Run("disabling lottery closes leftover grant windows", func(t *testing.T) {
+		f := newActivityProductionFixture(t)
+		f.exec(`DELETE FROM payment_orders WHERE id=100;
+			UPDATE activity_lottery_config SET enabled=false;`)
+		config, err := f.service.AdminLotteryConfig(f.ctx)
+		require.NoError(t, err)
+		require.True(t, config.TiersLocked)
+		require.EqualValues(t, 1, config.OpenWindows)
+		config.Enabled = false
+		updated, err := f.service.UpdateAdminLotteryConfig(f.ctx, 99, *config)
+		require.NoError(t, err)
+		require.False(t, updated.TiersLocked)
+		require.Zero(t, updated.OpenWindows)
+	})
+	t.Run("lottery grants settle while consumption processing is paused", func(t *testing.T) {
+		f := newActivityProductionFixture(t)
+		f.exec(`UPDATE activity_runtime SET processing_enabled=false,awards_enabled=false`)
+		require.NoError(t, f.service.SyncLotteryOrders(f.ctx))
+		require.Equal(t, "10", f.scalar(`SELECT COALESCE(SUM(delta_tickets),0)::text FROM activity_lottery_ticket_ledger WHERE user_id=1`))
+	})
 	t.Run("legacy draws retain order attribution for refund recovery", func(t *testing.T) {
 		f := newActivityProductionFixture(t)
 		_, err := f.service.LotteryStatus(f.ctx, 1)

@@ -154,8 +154,7 @@ func TestLotteryWeightedSelectionBoundaries(t *testing.T) {
 	check(9999, 8, 5000)
 }
 
-func TestLotteryRefundRemainingTickets(t *testing.T) {
-	// Full refund revokes all granted tickets.
+func TestLotteryRefundRemainingTickets(t *testing.T) { // Full refund revokes all granted tickets.
 	rem, refundCents := calculateLotteryRefundRemainingTickets("REFUNDED", 100, 100, 100, 1000, 10)
 	require.Equal(t, 0, rem)
 	require.Equal(t, int64(10000), refundCents)
@@ -169,6 +168,48 @@ func TestLotteryRefundRemainingTickets(t *testing.T) {
 	rem, refundCents = calculateLotteryRefundRemainingTickets("PARTIALLY_REFUNDED", 100, 100, 71, 1000, 10)
 	require.Equal(t, 2, rem)
 	require.Equal(t, int64(7100), refundCents)
+}
+
+func TestAdminLotteryConfigReportsLockReasons(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	tiersJSON, err := json.Marshal(defaultLotteryTiers())
+	require.NoError(t, err)
+
+	mock.ExpectQuery(`SELECT enabled, unit_pay_cents, budget_cents, tiers FROM activity_lottery_config`).
+		WillReturnRows(sqlmock.NewRows([]string{"enabled", "unit_pay_cents", "budget_cents", "tiers"}).AddRow(false, 1000, int64(0), tiersJSON))
+	mock.ExpectQuery(`SELECT COALESCE\(SUM\(amount_cents\), 0\) FROM activity_reward_ledger WHERE kind='lottery'`).
+		WillReturnRows(sqlmock.NewRows([]string{"spent"}).AddRow(int64(0)))
+	mock.ExpectQuery(`activity_audience_allowed\('lottery', o\.user_id\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"open_windows", "outstanding_tickets", "pending_grant_orders"}).AddRow(int64(1), int64(10), int64(2)))
+
+	svc := NewActivityService(db, nil, nil)
+	cfg, err := svc.AdminLotteryConfig(context.Background())
+	require.NoError(t, err)
+	require.True(t, cfg.TiersLocked)
+	require.EqualValues(t, 1, cfg.OpenWindows)
+	require.EqualValues(t, 10, cfg.OutstandingTickets)
+	require.EqualValues(t, 2, cfg.PendingGrantOrders)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSyncLotteryOrdersSettlesGrantsWhileProcessingPaused(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT enabled,budget_cents,tiers FROM activity_lottery_config WHERE id=1 FOR UPDATE`).
+		WillReturnRows(sqlmock.NewRows([]string{"enabled", "budget_cents", "tiers"}).AddRow(false, int64(0), []byte(`[]`)))
+	mock.ExpectCommit()
+	mock.ExpectQuery(`SELECT MIN\(opened_at\) FROM activity_lottery_windows`).
+		WillReturnRows(sqlmock.NewRows([]string{"min"}).AddRow(nil))
+
+	svc := NewActivityService(db, nil, nil)
+	require.NoError(t, svc.SyncLotteryOrders(context.Background()))
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestDrawLotteryBudgetPauseNeverSilentlyAltersOdds(t *testing.T) {

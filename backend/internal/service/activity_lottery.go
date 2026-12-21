@@ -96,6 +96,8 @@ type AdminLotteryConfig struct {
 	BudgetCents            int64         `json:"budget_cents"`
 	SpentCents             int64         `json:"spent_cents"`
 	OutstandingTickets     int64         `json:"outstanding_tickets"`
+	OpenWindows            int64         `json:"open_windows"`
+	PendingGrantOrders     int64         `json:"pending_grant_orders"`
 	ExpectedLiabilityCents float64       `json:"expected_liability_cents"`
 	TiersLocked            bool          `json:"tiers_locked"`
 	ExpectedCents          float64       `json:"expected_cents"`
@@ -360,13 +362,9 @@ func syncUserLotteryTx(ctx context.Context, tx *sql.Tx, userID int64) error {
 }
 
 func (s *ActivityService) SyncLotteryOrders(ctx context.Context) error {
-	var processing bool
-	if err := s.db.QueryRowContext(ctx, `SELECT processing_enabled FROM activity_runtime WHERE id=1`).Scan(&processing); err != nil {
-		return err
-	}
-	if !processing {
-		return nil
-	}
+	// Ticket grants for already-settled orders are obligations and must keep
+	// settling even while consumption reward processing is paused. Only the
+	// consumption runtime switches gate new consumption rewards.
 	pauseTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -883,23 +881,24 @@ func (s *ActivityService) AdminLotteryConfig(ctx context.Context) (*AdminLottery
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount_cents), 0) FROM activity_reward_ledger WHERE kind='lottery'`).Scan(&spent); err != nil {
 		return nil, err
 	}
-	var outstanding int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(GREATEST(n,0)),0) FROM (SELECT SUM(delta_tickets) n FROM activity_lottery_ticket_ledger GROUP BY user_id) x`).Scan(&outstanding); err != nil {
-		return nil, err
-	}
-	locked, err := lotteryTiersLocked(ctx, s.db)
+	lockState, err := lotteryTiersLockState(ctx, s.db)
 	if err != nil {
 		return nil, err
 	}
+	outstanding := lockState.OutstandingTickets
 
 	return &AdminLotteryConfig{
-		Enabled:            enabled,
-		UnitPayCents:       unitPayCents,
-		BudgetCents:        budgetCents,
-		SpentCents:         spent,
-		ExpectedCents:      expected,
-		OutstandingTickets: outstanding, ExpectedLiabilityCents: float64(outstanding) * expected, TiersLocked: locked,
-		Tiers: tiers,
+		Enabled:                enabled,
+		UnitPayCents:           unitPayCents,
+		BudgetCents:            budgetCents,
+		SpentCents:             spent,
+		ExpectedCents:          expected,
+		OutstandingTickets:     outstanding,
+		OpenWindows:            lockState.OpenWindows,
+		PendingGrantOrders:     lockState.PendingGrantOrders,
+		ExpectedLiabilityCents: float64(outstanding) * expected,
+		TiersLocked:            lockState.Locked(),
+		Tiers:                  tiers,
 	}, nil
 }
 
@@ -959,11 +958,11 @@ func (s *ActivityService) UpdateAdminLotteryConfig(ctx context.Context, actor in
 		}
 	}
 	if changed {
-		locked, err := lotteryTiersLocked(ctx, tx)
+		lockState, err := lotteryTiersLockState(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
-		if locked {
+		if lockState.Locked() {
 			return nil, fmt.Errorf("请先停止新增抽奖资格，并兑付已有及待同步次数后再修改奖品或概率；预算仍可补充")
 		}
 		for _, tier := range tiers {
@@ -981,7 +980,7 @@ func (s *ActivityService) UpdateAdminLotteryConfig(ctx context.Context, actor in
 		return nil, err
 	}
 
-	if oldEnabled && (!in.Enabled || in.UnitPayCents != oldUnitPayCents) {
+	if !in.Enabled || in.UnitPayCents != oldUnitPayCents {
 		if _, err := tx.ExecContext(ctx, `UPDATE activity_lottery_windows SET closed_at = NOW() WHERE closed_at IS NULL`); err != nil {
 			return nil, err
 		}
