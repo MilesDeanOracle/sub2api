@@ -365,7 +365,7 @@ const reportBullets = computed(() => {
               <select
                 id="affiliate-rebate-simulate-rule"
                 v-model="selectedUserID"
-                class="input h-9 w-full"
+                class="input h-10 w-full py-0"
                 :disabled="rulesLoading && !availableRules.length"
                 data-testid="affiliate-rebate-simulation-rule"
               >

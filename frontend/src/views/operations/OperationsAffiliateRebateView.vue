@@ -554,7 +554,7 @@ onMounted(() => {
         </label>
         <label class="min-w-0 space-y-1 text-xs text-slate-500 dark:text-dark-300">
           <span>{{ t('operationsConsole.affiliateRebateSource') }}</span>
-          <select v-model="logFilters.source_type" class="input h-9">
+          <select v-model="logFilters.source_type" class="input h-10 py-0">
             <option value="">{{ t('operationsConsole.affiliateRebateAllSources') }}</option>
             <option value="payment_order">{{ sourceLabel('payment_order') }}</option>
             <option value="redeem_code">{{ sourceLabel('redeem_code') }}</option>
