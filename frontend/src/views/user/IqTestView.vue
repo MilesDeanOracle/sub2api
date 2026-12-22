@@ -1,22 +1,9 @@
 <template>
   <AppLayout>
     <div class="space-y-5">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 class="text-xl font-semibold tracking-tight text-gray-900 dark:text-white">{{ t('iqTest.title') }}</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">{{ t('iqTest.description') }}</p>
-        </div>
-        <button type="button" class="btn btn-secondary w-full sm:w-auto" :disabled="loading" @click="loadOverview">
-          <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
-          {{ t('iqTest.refresh') }}
-        </button>
-      </div>
-
       <IqTestPromptCard
         v-if="overview"
-        :prompt="overview.prompt"
         :testing="overview.testing"
-        :last-completed-at="overview.last_completed_at"
       />
 
       <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -24,22 +11,28 @@
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('iqTest.artworkHistory') }}</h2>
           <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('iqTest.artworkHistoryHint') }}</p>
         </div>
-        <div class="w-full sm:w-56">
-          <Select
-            :model-value="selectedGroup"
-            :options="groupOptions"
-            :aria-label="t('iqTest.allGroups')"
-            @update:model-value="onGroupChange"
-          />
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div class="w-full sm:w-56">
+            <Select
+              :model-value="selectedGroup"
+              :options="groupOptions"
+              :aria-label="t('iqTest.allGroups')"
+              @update:model-value="onGroupChange"
+            />
+          </div>
+          <button type="button" class="btn btn-secondary w-full justify-center sm:w-auto" :disabled="loading" @click="loadOverview">
+            <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
+            {{ t('iqTest.refresh') }}
+          </button>
         </div>
       </div>
 
-      <div v-if="loading && !overview" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="i in 6" :key="i" class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-800">
-          <Skeleton width="55%" height="18px" />
-          <Skeleton class="mt-2" width="35%" height="12px" />
-          <Skeleton class="mt-3" height="220px" />
-          <Skeleton class="mt-3" width="70%" height="12px" />
+      <div v-if="loading && !overview" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div v-for="i in 8" :key="i" class="rounded-2xl border border-gray-200 bg-white p-3 dark:border-dark-700 dark:bg-dark-800">
+          <Skeleton width="55%" height="16px" />
+          <Skeleton class="mt-2" width="35%" height="10px" />
+          <Skeleton class="mt-2.5" height="150px" />
+          <Skeleton class="mt-2.5" width="70%" height="10px" />
         </div>
       </div>
 
@@ -51,7 +44,7 @@
         <EmptyState :title="t('iqTest.emptyTitle')" :description="t('iqTest.emptyDescription')" />
       </div>
 
-      <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <IqTestArtworkCard
           v-for="group in visibleGroups"
           :key="group.target_id"

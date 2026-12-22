@@ -470,8 +470,7 @@ type IQTestRepository interface {
 	GetRun(ctx context.Context, id int64) (*IQTestRun, error)
 	GetRunContent(ctx context.Context, runID int64) (string, error)
 	SetRunHidden(ctx context.Context, id int64, hidden bool) error
-	DegradeRunAccount(ctx context.Context, accountID int64) error
-	RestoreRunAccount(ctx context.Context, accountID int64) error
+	SetRunAccountDegraded(ctx context.Context, runID int64, degraded bool) error
 	RequeueRun(ctx context.Context, id int64, token, code, message string, maxRetries int) (bool, error)
 	DeleteRun(ctx context.Context, id int64) error
 

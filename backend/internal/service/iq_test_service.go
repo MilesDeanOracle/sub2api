@@ -1124,7 +1124,7 @@ func (s *IQTestService) DegradeRunAccount(ctx context.Context, runID int64, incr
 	if _, err := s.admin.UpdateAccount(ctx, *run.AccountID, &UpdateAccountInput{Priority: &priority}); err != nil {
 		return err
 	}
-	if err := s.repo.DegradeRunAccount(ctx, *run.AccountID); err != nil {
+	if err := s.repo.SetRunAccountDegraded(ctx, run.ID, true); err != nil {
 		return err
 	}
 	s.publicCache.invalidate()
@@ -1148,7 +1148,7 @@ func (s *IQTestService) RestoreRunAccount(ctx context.Context, runID int64, prio
 	if _, err := s.admin.UpdateAccount(ctx, *run.AccountID, &UpdateAccountInput{Priority: &priority}); err != nil {
 		return err
 	}
-	if err := s.repo.RestoreRunAccount(ctx, *run.AccountID); err != nil {
+	if err := s.repo.SetRunAccountDegraded(ctx, run.ID, false); err != nil {
 		return err
 	}
 	s.publicCache.invalidate()

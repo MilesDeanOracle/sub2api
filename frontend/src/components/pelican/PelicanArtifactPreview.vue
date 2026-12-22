@@ -60,10 +60,6 @@ const stageStyle = computed<CSSProperties>(() => ({ '--pelican-aspect-ratio': pr
 const shellRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const stageSize = ref({ width: 0, height: 0 })
-// The fitted frame must never be laid out at scale(0): a frame first painted
-// with an empty rect loads its document as hidden (rAF suspended), leaving
-// JS-driven artwork blank until the iframe element is recreated by replay.
-const stageReady = ref(false)
 let resizeObserver: ResizeObserver | undefined
 const frameKey = ref(0)
 // Read the host nonce synchronously so the very first srcdoc already carries
@@ -83,19 +79,39 @@ function parseAspectRatio(value: string): number {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : 16 / 10
 }
 
+const frameScale = computed(() => {
+  if (!props.fitContent) return 1
+  const width = 1280
+  const height = Math.round(width / parseAspectRatio(props.aspectRatio))
+  return Math.min(stageSize.value.width / width, stageSize.value.height / height)
+})
+
+// The fitted frame must never be laid out at scale(0): an iframe first painted
+// with an empty rect loads its document as hidden (rAF suspended), leaving
+// JS-driven artwork blank until the iframe element is recreated by replay.
+// Require both dimensions to be positive before mounting the iframe.
+const stageReady = computed(() =>
+  !props.fitContent || (stageSize.value.width > 0 && stageSize.value.height > 0 && frameScale.value > 0)
+)
+
 const frameStyle = computed<CSSProperties | undefined>(() => {
   if (!props.fitContent) return undefined
   const width = 1280
   const height = Math.round(width / parseAspectRatio(props.aspectRatio))
-  const scale = Math.min(stageSize.value.width / width, stageSize.value.height / height) || 0
-  return { width: `${width}px`, height: `${height}px`, transform: `translate(-50%, -50%) scale(${scale})` }
+  return { width: `${width}px`, height: `${height}px`, transform: `translate(-50%, -50%) scale(${frameScale.value})` }
 })
+
+// Recreate the iframe whenever the source document changes so switching
+// history/run entries always reloads the sandboxed srcdoc cleanly.
+watch(
+  () => [props.html, props.fitContent, props.aspectRatio] as const,
+  () => { frameKey.value += 1 }
+)
 
 function measureStage() {
   const stage = stageRef.value
   if (!stage) return
   stageSize.value = { width: stage.clientWidth, height: stage.clientHeight }
-  if (stageSize.value.width > 0) stageReady.value = true
 }
 
 watch(stageRef, stage => {

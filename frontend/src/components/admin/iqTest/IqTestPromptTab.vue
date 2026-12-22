@@ -102,7 +102,7 @@
 
       <section>
         <h3 class="mb-2 text-sm font-semibold text-gray-900 dark:text-white">{{ t('iqTest.admin.prompt.preview') }}</h3>
-        <IqTestPromptCard :prompt="formPrompt" />
+        <IqTestPromptCard />
       </section>
 
       <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('iqTest.admin.prompt.saveNote') }}</p>

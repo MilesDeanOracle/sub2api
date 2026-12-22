@@ -21,8 +21,11 @@
           </div>
           <IqTestClearedRibbon v-if="selectedRun?.account_degraded" top="2.75rem" />
         </div>
-        <div v-else class="flex aspect-[4/3] items-center justify-center rounded-xl bg-gray-100 text-xs text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-dark-900 dark:text-dark-400 dark:ring-dark-700">
-          {{ selectedLoading ? t('iqTest.loading') : t('iqTest.noArtwork') }}
+        <div v-else class="flex aspect-[4/3] flex-col items-center justify-center gap-2 rounded-xl bg-gray-100 text-xs text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-dark-900 dark:text-dark-400 dark:ring-dark-700">
+          <span>{{ selectedLoading ? t('iqTest.loading') : selectedFailed ? t('iqTest.loadFailed') : t('iqTest.noArtwork') }}</span>
+          <button v-if="selectedFailed && !selectedLoading" type="button" class="btn btn-secondary btn-sm" @click="retrySelected">
+            {{ t('iqTest.retry') }}
+          </button>
         </div>
         <template v-if="selectedRun">
           <IqTestModelBadge :model="selectedRun.model" :effort="selectedRun.reasoning_effort" />
@@ -73,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PelicanArtifactPreview from '@/components/pelican/PelicanArtifactPreview.vue'
@@ -91,51 +94,99 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>()
 const { t, locale } = useI18n()
 
+const MAX_RETRIES = 3
 const loading = ref(false)
 const failed = ref(false)
 const data = ref<IqTestTargetRuns | null>(null)
 const selectedId = ref<number | null>(null)
 const selectedHtml = ref<string | null>(null)
 const selectedLoading = ref(false)
+const selectedFailed = ref(false)
 let fetchSeq = 0
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryAttempts = 0
+let unmounted = false
 
 const dialogTitle = computed(() => t('iqTest.historyTitle', { name: props.group?.name || '' }))
 const selectedRun = computed(() => data.value?.items.find(item => item.id === selectedId.value) || null)
 
+function clearRetry() {
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+  }
+}
+
+function scheduleRetry(id: number) {
+  if (unmounted || retryTimer || retryAttempts >= MAX_RETRIES || !props.show) return
+  retryAttempts++
+  const delay = 700 * retryAttempts
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined
+    if (unmounted || !props.show || selectedId.value !== id) return
+    void loadContent(id)
+  }, delay)
+}
+
 async function loadContent(id: number) {
   const seq = ++fetchSeq
+  clearRetry()
   selectedLoading.value = true
+  selectedFailed.value = false
   const cacheKey = `iq:${id}`
   const cached = getCachedArtifact(cacheKey)
   if (cached !== undefined) {
     selectedHtml.value = cached
     selectedLoading.value = false
+    retryAttempts = 0
     return
   }
   selectedHtml.value = null
   try {
     const fetched = await iqTestAPI.runContent(id)
+    if (!fetched.trim()) throw new Error('empty artifact')
+    if (unmounted) return
     storeArtifact(cacheKey, fetched)
-    if (seq === fetchSeq && selectedId.value === id) selectedHtml.value = fetched
+    if (seq === fetchSeq && selectedId.value === id) {
+      selectedHtml.value = fetched
+      retryAttempts = 0
+    }
   } catch {
-    if (seq === fetchSeq) selectedHtml.value = null
+    if (!unmounted && seq === fetchSeq && selectedId.value === id) {
+      selectedHtml.value = null
+      selectedFailed.value = true
+      scheduleRetry(id)
+    }
   } finally {
     if (seq === fetchSeq) selectedLoading.value = false
   }
 }
 
+function retrySelected() {
+  if (selectedId.value === null) return
+  retryAttempts = 0
+  clearRetry()
+  void loadContent(selectedId.value)
+}
+
 function selectRun(id: number) {
+  retryAttempts = 0
+  clearRetry()
   selectedId.value = id
   void loadContent(id)
 }
 
 async function loadRuns() {
   if (!props.group) return
+  clearRetry()
+  fetchSeq++
+  retryAttempts = 0
   loading.value = true
   failed.value = false
   data.value = null
   selectedId.value = null
   selectedHtml.value = null
+  selectedFailed.value = false
   try {
     const result = await iqTestAPI.targetRuns(props.group.target_id)
     data.value = result
@@ -149,6 +200,16 @@ async function loadRuns() {
 }
 
 watch(() => [props.show, props.group?.target_id] as const, ([show]) => {
-  if (show) void loadRuns()
+  if (show) {
+    void loadRuns()
+  } else {
+    clearRetry()
+  }
 }, { immediate: true })
+
+onUnmounted(() => {
+  unmounted = true
+  fetchSeq++
+  clearRetry()
+})
 </script>

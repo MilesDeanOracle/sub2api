@@ -16,7 +16,10 @@
           <summary class="cursor-pointer text-gray-600 dark:text-gray-300">{{ t('iqTest.admin.runs.htmlSource') }}</summary>
           <pre class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-gray-50 p-3 text-gray-600 dark:bg-dark-900/50 dark:text-gray-300">{{ html }}</pre>
         </details>
-        <div v-if="loadError" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ loadError }}</div>
+        <div v-if="loadError" class="mt-2 flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+          <span>{{ loadError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="load">{{ t('iqTest.retry') }}</button>
+        </div>
       </div>
       <aside v-if="run" class="min-w-0 space-y-3 text-sm">
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">

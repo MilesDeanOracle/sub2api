@@ -39,3 +39,14 @@ func TestMigration277AddsIQTestRetryConfig(t *testing.T) {
 	require.NotContains(t, upper, "ALTER TABLE API_KEYS")
 	require.NotContains(t, upper, "ALTER TABLE SETTINGS")
 }
+
+func TestMigration278ClearsLegacyIQTestDegradedMarks(t *testing.T) {
+	content, err := FS.ReadFile("278_iq_test_degrade_per_run.sql")
+	require.NoError(t, err)
+	sql := string(content)
+	require.Contains(t, sql, "UPDATE iq_test_runs")
+	require.Contains(t, sql, "account_degraded=false")
+	upper := strings.ToUpper(sql)
+	require.NotContains(t, upper, "ALTER TABLE API_KEYS")
+	require.NotContains(t, upper, "ALTER TABLE SETTINGS")
+}

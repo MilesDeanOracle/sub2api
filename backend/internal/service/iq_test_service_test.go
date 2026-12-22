@@ -58,8 +58,8 @@ type iqTestRepoStub struct {
 	runAccountID      *int64
 	setAccountCalls   int
 	runResult         *IQTestRun
-	degradedAccountID int64
-	restoredAccountID int64
+	degradedRunID int64
+	restoredRunID  int64
 	requeueResult     bool
 	requeueCalls      int
 	requeueCode       string
@@ -212,12 +212,12 @@ func (r *iqTestRepoStub) GetRunContent(context.Context, int64) (string, error) {
 	return "", ErrIQTestNotFound
 }
 func (r *iqTestRepoStub) SetRunHidden(context.Context, int64, bool) error { return nil }
-func (r *iqTestRepoStub) DegradeRunAccount(_ context.Context, accountID int64) error {
-	r.degradedAccountID = accountID
-	return nil
-}
-func (r *iqTestRepoStub) RestoreRunAccount(_ context.Context, accountID int64) error {
-	r.restoredAccountID = accountID
+func (r *iqTestRepoStub) SetRunAccountDegraded(_ context.Context, runID int64, degraded bool) error {
+	if degraded {
+		r.degradedRunID = runID
+	} else {
+		r.restoredRunID = runID
+	}
 	return nil
 }
 func (r *iqTestRepoStub) RequeueRun(_ context.Context, _ int64, _, code, _ string, maxRetries int) (bool, error) {
@@ -796,7 +796,7 @@ func TestIQTestDegradeRunAccount(t *testing.T) {
 	require.Equal(t, accountID, admin.updatedAccountID)
 	require.NotNil(t, admin.updatedPriority)
 	require.Equal(t, 120, *admin.updatedPriority)
-	require.Equal(t, accountID, repo.degradedAccountID)
+	require.Equal(t, int64(77), repo.degradedRunID)
 
 	// Repeated degrade with a custom increment accumulates.
 	require.NoError(t, svc.DegradeRunAccount(ctx, 77, 10))
@@ -807,7 +807,7 @@ func TestIQTestDegradeRunAccount(t *testing.T) {
 	// Restore sets the requested priority and clears the degraded flag.
 	require.NoError(t, svc.RestoreRunAccount(ctx, 77, 50))
 	require.Equal(t, 50, *admin.updatedPriority)
-	require.Equal(t, accountID, repo.restoredAccountID)
+	require.Equal(t, int64(77), repo.restoredRunID)
 	require.Error(t, svc.RestoreRunAccount(ctx, 77, -1))
 
 	repo.runResult = &IQTestRun{ID: 78}

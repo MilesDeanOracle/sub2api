@@ -558,7 +558,6 @@ func (r *iqTestRepository) CompleteRun(ctx context.Context, run *service.IQTestR
 			first_text_ms=$3, first_reasoning_ms=$4, ttft_ms=$5, duration_ms=$6,
 			input_tokens=$7, output_tokens=$8, reasoning_tokens=$9, tps=$10, html_bytes=$11,
 			account_id=$12,
-			account_degraded=EXISTS (SELECT 1 FROM iq_test_runs r2 WHERE r2.account_id=$12 AND r2.account_degraded=true),
 			error_code='', error_message='', updated_at=now()
 		WHERE id=$1 AND worker_token=$2 AND status='running'`,
 		run.ID, run.WorkerToken, run.FirstTextMs, run.FirstReasoningMs, run.TTFTMs, run.DurationMs,
@@ -594,12 +593,7 @@ func (r *iqTestRepository) FailRun(ctx context.Context, id int64, token, code, m
 
 func (r *iqTestRepository) SetRunAccount(ctx context.Context, id int64, accountID int64) error {
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE iq_test_runs SET account_id=$2,
-			account_degraded=EXISTS (
-				SELECT 1 FROM iq_test_runs r2
-				WHERE r2.account_id=$2 AND r2.account_degraded=true AND r2.id<>$1
-			),
-			updated_at=now()
+		UPDATE iq_test_runs SET account_id=$2, updated_at=now()
 		WHERE id=$1 AND account_id IS NULL`, id, accountID)
 	return err
 }
@@ -672,13 +666,8 @@ func (r *iqTestRepository) GetRunContent(ctx context.Context, runID int64) (stri
 	return html, nil
 }
 
-func (r *iqTestRepository) DegradeRunAccount(ctx context.Context, accountID int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_degraded=true, updated_at=now() WHERE account_id=$1`, accountID)
-	return err
-}
-
-func (r *iqTestRepository) RestoreRunAccount(ctx context.Context, accountID int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_degraded=false, updated_at=now() WHERE account_id=$1`, accountID)
+func (r *iqTestRepository) SetRunAccountDegraded(ctx context.Context, runID int64, degraded bool) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE iq_test_runs SET account_degraded=$2, updated_at=now() WHERE id=$1`, runID, degraded)
 	return err
 }
 

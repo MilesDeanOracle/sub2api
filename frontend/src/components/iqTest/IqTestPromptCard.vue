@@ -1,38 +1,30 @@
 <template>
-  <section class="rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
-    <div class="flex items-center justify-between gap-3 px-4 pt-4 sm:px-5">
-      <p class="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
-        {{ t('iqTest.promptLabel') }}
+  <div class="flex flex-col gap-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 text-sm dark:border-primary-900/40 dark:bg-primary-900/20 lg:flex-row lg:items-center lg:justify-between">
+    <div class="flex min-w-0 items-start gap-2">
+      <Icon name="infoCircle" size="sm" class="mt-0.5 shrink-0 text-primary-500 dark:text-primary-400" />
+      <p class="leading-6 text-gray-700 dark:text-gray-200">
+        <span class="font-semibold text-primary-700 dark:text-primary-300">{{ t('iqTest.promptLabel') }}：</span>{{ t('iqTest.degradeNotice') }}
       </p>
-      <span v-if="testing" class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
-        <span class="h-2 w-2 animate-pulse rounded-full bg-primary-500"></span>
-        {{ t('iqTest.testing') }}
-      </span>
     </div>
-    <p class="whitespace-pre-wrap break-words px-4 py-3 text-base font-medium leading-7 text-gray-900 dark:text-white sm:px-5">
-      {{ prompt }}
-    </p>
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-4 py-2.5 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-900/40 dark:text-dark-400 sm:px-5">
-      <span>{{ t('iqTest.scheduledByBackend') }}</span>
-      <span v-if="lastCompletedAt" class="tabular-nums">
-        {{ t('iqTest.lastCompleted') }} {{ formatIqTestTime(lastCompletedAt, locale) }}
-      </span>
-    </div>
-  </section>
+    <span
+      v-if="testing"
+      class="inline-flex shrink-0 items-center gap-1.5 self-start pl-6 text-xs font-medium text-gray-600 dark:text-gray-300 lg:self-auto lg:pl-0"
+    >
+      <span class="h-2 w-2 animate-pulse rounded-full bg-primary-500"></span>
+      {{ t('iqTest.testing') }}
+    </span>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { formatIqTestTime } from '@/utils/iqTestFormat'
+import Icon from '@/components/icons/Icon.vue'
 
 withDefaults(defineProps<{
-  prompt: string
   testing?: boolean
-  lastCompletedAt?: string | null
 }>(), {
   testing: false,
-  lastCompletedAt: null,
 })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 </script>
