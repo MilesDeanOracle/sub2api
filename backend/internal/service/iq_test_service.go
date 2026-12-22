@@ -872,13 +872,16 @@ func healthError(health string) error {
 }
 
 func (s *IQTestService) promptForConfig(cfg *IQTestConfig) (string, error) {
+	var raw string
 	if cfg.PromptMode == IQTestPromptModeVariants && len(cfg.PromptVariants) > 0 {
-		return cfg.PromptVariants[rand.IntN(len(cfg.PromptVariants))], nil
+		raw = cfg.PromptVariants[rand.IntN(len(cfg.PromptVariants))]
+	} else {
+		if strings.TrimSpace(cfg.Prompt) == "" {
+			return "", iqTestInvalid("prompt is empty")
+		}
+		raw = cfg.Prompt
 	}
-	if strings.TrimSpace(cfg.Prompt) == "" {
-		return "", iqTestInvalid("prompt is empty")
-	}
-	return cfg.Prompt, nil
+	return renderIQTestPrompt(raw, time.Now(), s.location), nil
 }
 
 func (s *IQTestService) TriggerTarget(ctx context.Context, id int64, actor int64) (int64, error) {

@@ -1,14 +1,43 @@
 <template>
   <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
     <section class="card space-y-5 p-5">
+      <div class="rounded-xl border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/40">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs font-semibold text-gray-700 dark:text-gray-200">
+            {{ t('iqTest.admin.prompt.variables') }}
+          </p>
+          <span class="text-[11px] text-gray-500 dark:text-dark-400">
+            {{ t('iqTest.admin.prompt.variablesHint') }}
+          </span>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <button
+            v-for="variable in promptVariables"
+            :key="variable.token"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs transition-colors hover:border-primary-400 hover:bg-primary-50 dark:border-dark-600 dark:bg-dark-800 dark:hover:border-primary-500 dark:hover:bg-primary-900/20"
+            @mousedown="keepInputFocus"
+            @click="insertVariable(variable.token)"
+          >
+            <code class="font-mono text-[11px] font-semibold text-primary-700 dark:text-primary-300">{{ variable.token }}</code>
+            <span class="text-gray-500 dark:text-dark-400">{{ t(variable.labelKey) }}</span>
+          </button>
+        </div>
+        <p class="mt-2 text-[11px] leading-5 text-gray-500 dark:text-dark-400">
+          {{ t('iqTest.admin.prompt.variablesNote', { random: '${random}', range: '${random:min-max}', option: '${random:a|b|c}' }) }}
+        </p>
+      </div>
+
       <div>
         <label class="input-label mb-1.5 block" for="iq-prompt-fixed">{{ t('iqTest.admin.prompt.fixedPrompt') }}</label>
         <textarea
           id="iq-prompt-fixed"
+          ref="promptInputRef"
           v-model="formPrompt"
           rows="8"
           class="input w-full resize-y leading-relaxed"
           :class="{ 'input-error': promptError }"
+          @focus="activeField = { kind: 'prompt' }"
         ></textarea>
         <div class="mt-1 flex items-center justify-between gap-2 text-xs">
           <span class="text-red-600 dark:text-red-400">{{ promptError }}</span>
@@ -50,9 +79,11 @@
           <div v-for="(_, index) in formVariants" :key="index" class="space-y-1">
             <textarea
               v-model="formVariants[index]"
+              :ref="el => setVariantInputRef(index, el)"
               rows="3"
               class="input w-full resize-y text-sm"
               :placeholder="t('iqTest.admin.prompt.variantPlaceholder')"
+              @focus="activeField = { kind: 'variant', index }"
             ></textarea>
             <div class="flex items-center justify-between text-xs">
               <span class="text-red-600 dark:text-red-400">{{ variantRowError(index) }}</span>
@@ -132,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave } from 'vue-router'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -160,6 +191,63 @@ const showBatchPaste = ref(false)
 const batchText = ref('')
 const showTriggerConfirm = ref(false)
 
+type PromptField = { kind: 'prompt' } | { kind: 'variant'; index: number }
+const activeField = ref<PromptField>({ kind: 'prompt' })
+const promptInputRef = ref<HTMLTextAreaElement | null>(null)
+const variantInputRefs = ref<Record<number, HTMLTextAreaElement>>({})
+
+const promptVariables = [
+  { token: '${systime}', labelKey: 'iqTest.admin.prompt.variableLabels.systime' },
+  { token: '${date}', labelKey: 'iqTest.admin.prompt.variableLabels.date' },
+  { token: '${time}', labelKey: 'iqTest.admin.prompt.variableLabels.time' },
+  { token: '${weekday}', labelKey: 'iqTest.admin.prompt.variableLabels.weekday' },
+  { token: '${season}', labelKey: 'iqTest.admin.prompt.variableLabels.season' },
+  { token: '${random}', labelKey: 'iqTest.admin.prompt.variableLabels.random' },
+  { token: '${random:1-10}', labelKey: 'iqTest.admin.prompt.variableLabels.randomRange' },
+  { token: '${random:A|B|C}', labelKey: 'iqTest.admin.prompt.variableLabels.randomOption' },
+  { token: '${uuid}', labelKey: 'iqTest.admin.prompt.variableLabels.uuid' },
+] as const
+
+function setVariantInputRef(index: number, el: unknown) {
+  if (el instanceof HTMLTextAreaElement) variantInputRefs.value[index] = el
+  else delete variantInputRefs.value[index]
+}
+
+function keepInputFocus(event: MouseEvent) {
+  event.preventDefault()
+}
+
+function spliceVariable(el: HTMLTextAreaElement | null | undefined, current: string, token: string) {
+  const focused = el != null && document.activeElement === el
+  const start = focused ? el.selectionStart : current.length
+  const end = focused ? el.selectionEnd : current.length
+  return {
+    next: current.slice(0, start) + token + current.slice(end),
+    cursor: start + token.length,
+  }
+}
+
+async function insertVariable(token: string) {
+  if (activeField.value.kind === 'variant' && formMode.value === 'variants') {
+    const index = activeField.value.index
+    if (index >= 0 && index < formVariants.value.length) {
+      const el = variantInputRefs.value[index]
+      const { next, cursor } = spliceVariable(el, formVariants.value[index] ?? '', token)
+      formVariants.value[index] = next
+      await nextTick()
+      el?.focus()
+      el?.setSelectionRange(cursor, cursor)
+      return
+    }
+  }
+  const el = promptInputRef.value
+  const { next, cursor } = spliceVariable(el, formPrompt.value, token)
+  formPrompt.value = next
+  await nextTick()
+  el?.focus()
+  el?.setSelectionRange(cursor, cursor)
+}
+
 const normalizedVariants = computed(() => formVariants.value.map(item => item.trim()).filter(Boolean))
 const dirty = computed(() => {
   if (!baseline.value) return false
@@ -174,6 +262,10 @@ function emitDirty() {
   emit('dirty-change', dirty.value)
 }
 watch(dirty, emitDirty)
+
+watch(formMode, mode => {
+  if (mode !== 'variants') activeField.value = { kind: 'prompt' }
+})
 
 function variantRowError(index: number): string {
   const value = formVariants.value[index]?.trim() || ''
@@ -209,6 +301,7 @@ function addVariant() {
 }
 function removeVariant(index: number) {
   formVariants.value.splice(index, 1)
+  if (activeField.value.kind === 'variant') activeField.value = { kind: 'prompt' }
 }
 function openBatchPaste() {
   batchText.value = ''

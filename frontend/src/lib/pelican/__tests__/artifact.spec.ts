@@ -79,4 +79,12 @@ describe('prepareArtifactDocument', () => {
     expect(doc).toContain('<script nonce="keep">x()')
     expect(doc.match(/nonce="host-nonce"/g)).toHaveLength(1)
   })
+
+  it('does not inject auto-fit scaling scripts that can collapse animated scenes', () => {
+    const doc = prepareArtifactDocument(
+      '<!doctype html><html><body><div style="position:absolute;left:99999px">off-screen</div></body></html>'
+    )
+    expect(doc).not.toContain("addEventListener('load'")
+    expect(doc).not.toContain('transform-origin')
+  })
 })

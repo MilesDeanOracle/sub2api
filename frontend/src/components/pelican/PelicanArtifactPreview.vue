@@ -67,7 +67,7 @@ const frameKey = ref(0)
 const scriptNonce = ref<string | undefined>(document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce || undefined)
 
 const prepared = computed(() =>
-  props.html ? prepareArtifactDocument(props.html, scriptNonce.value, props.fitContent) : ''
+  props.html ? prepareArtifactDocument(props.html, scriptNonce.value) : ''
 )
 
 function parseAspectRatio(value: string): number {

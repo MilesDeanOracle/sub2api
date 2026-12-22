@@ -169,9 +169,9 @@ func (s *IQTestService) decide(ctx context.Context, cfg *IQTestConfig, target *I
 	if !ok {
 		return IQTestEnqueueDecision{SkipReason: "invalid_model_pool"}
 	}
-	prompt := cfg.Prompt
-	if cfg.PromptMode == IQTestPromptModeVariants && len(cfg.PromptVariants) > 0 {
-		prompt = cfg.PromptVariants[rand.IntN(len(cfg.PromptVariants))]
+	prompt, err := s.promptForConfig(cfg)
+	if err != nil {
+		return IQTestEnqueueDecision{SkipReason: "invalid_prompt"}
 	}
 	return IQTestEnqueueDecision{
 		Model:           model,
