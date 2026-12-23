@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -165,30 +167,86 @@ func (h *AvailableChannelHandler) List(c *gin.Context) {
 	response.Success(c, out)
 }
 
-// availableChannelGroupModels 返回分组此刻可列出的模型。
+// AdminSyncGroupModels 只挂载在管理端渠道定价路由。新建或编辑渠道时分组选择
+// 尚未保存，按表单中的分组查询，不受用户侧可用渠道页面开关或当前用户订阅限制。
+func (h *AvailableChannelHandler) AdminSyncGroupModels(c *gin.Context) {
+	var req struct {
+		Platform string  `json:"platform" binding:"required"`
+		GroupIDs []int64 `json:"group_ids" binding:"required,min=1,dive,gt=0"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || !domain.IsConcretePlatform(req.Platform) {
+		response.BadRequest(c, "A valid platform and group IDs are required")
+		return
+	}
+
+	ctx := c.Request.Context()
+	seenGroups := make(map[int64]bool)
+	seenModels := make(map[string]bool)
+	models := make([]string, 0)
+	for _, id := range req.GroupIDs {
+		if seenGroups[id] {
+			continue
+		}
+		seenGroups[id] = true
+		group, err := h.gatewayService.ResolveGroupByID(ctx, id)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if group.Platform != req.Platform && group.Platform != service.PlatformComposite {
+			response.BadRequest(c, "Group does not match the pricing platform")
+			return
+		}
+		entries, err := loadAvailableChannelGroupModels(ctx, h.gatewayService, group)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		for _, entry := range entries {
+			if entry.Platform != req.Platform && entry.Platform != service.PlatformComposite {
+				continue
+			}
+			name := strings.TrimSpace(entry.Name)
+			key := strings.ToLower(name)
+			if name != "" && !seenModels[key] {
+				seenModels[key] = true
+				models = append(models, name)
+			}
+		}
+	}
+	response.Success(c, gin.H{"models": models})
+}
+
+// 用户侧跳过读取失败的分组，管理端同步则需将读取错误返回，避免导入不完整的列表。
+func availableChannelGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
+	models, _ := loadAvailableChannelGroupModels(ctx, gatewayService, group)
+	return models
+}
+
+// loadAvailableChannelGroupModels 返回分组此刻可列出的模型。
 //
 // 口径与 GET /v1/models 对该分组一致：只算可调度的账号（停止调度的不算），模型取账号
 // 「模型限制 - 白名单」的并集，账号都没配置时回落平台默认列表，再套用分组模型白名单。
 // 区别在于每次请求都直接查库，不走 /v1/models 的列表缓存。分组在所属平台下没有可调度
 // 账号时不展示，也不回落默认列表。
 // Composite 分组按具体平台展开，路由公开 ID 归在 composite 平台下。
-func availableChannelGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) []listedGroupModel {
+func loadAvailableChannelGroupModels(ctx context.Context, gatewayService *service.GatewayService, group *service.Group) ([]listedGroupModel, error) {
 	if group == nil || gatewayService == nil {
-		return nil
+		return nil, nil
 	}
 	catalog, err := gatewayService.LoadGroupModelCatalog(ctx, group.ID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	lister := catalogGroupModelsLister(gatewayService, catalog)
 
 	if group.Platform == service.PlatformComposite {
-		return compositeGroupModels(ctx, gatewayService, lister, group)
+		return compositeGroupModels(ctx, gatewayService, lister, group), nil
 	}
 
 	platform := group.Platform
 	if _, hasAccounts := lister.platform(ctx, &group.ID, platform); !hasAccounts {
-		return nil
+		return nil, nil
 	}
 	names := groupListableModels(ctx, gatewayService, lister, group, platform)
 	if group.ModelAllowlistEnabled() {
@@ -201,7 +259,7 @@ func availableChannelGroupModels(ctx context.Context, gatewayService *service.Ga
 	for _, name := range names {
 		models = append(models, listedGroupModel{Name: name, Platform: platform})
 	}
-	return models
+	return models, nil
 }
 
 // compositeGroupModels 是 composite 分组的 availableChannelGroupModels：先按具体平台

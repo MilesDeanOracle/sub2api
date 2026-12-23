@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -69,6 +70,57 @@ func listedModelNames(models []listedGroupModel) []string {
 		names = append(names, model.Name)
 	}
 	return names
+}
+
+func TestAdminSyncGroupModels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	groups := &groupMapRepo{groups: map[int64]*service.Group{
+		1: {ID: 1, Platform: service.PlatformOpenAI, ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"model-a", "model-b"}}},
+		2: {ID: 2, Platform: service.PlatformComposite},
+		3: {ID: 3, Platform: service.PlatformAnthropic},
+		4: {ID: 4, Platform: service.PlatformOpenAI},
+	}}
+	accounts := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		1: {whitelistedAccount(1, service.PlatformOpenAI, "model-a", "model-b", "blocked")},
+		2: {whitelistedAccount(2, service.PlatformOpenAI, "MODEL-A", "model-c"), whitelistedAccount(3, service.PlatformAnthropic, "other")},
+	}}
+	h := &AvailableChannelHandler{gatewayService: service.NewGatewayService(
+		accounts, groups, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+	)}
+	request := func(payload string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/channels/pricing/sync-group-models", strings.NewReader(payload))
+		h.AdminSyncGroupModels(c)
+		return w
+	}
+	for _, tc := range []struct {
+		ids  string
+		want []string
+	}{
+		{"[1,2,1]", []string{"model-a", "model-b", "model-c"}},
+		{"[4]", []string{}},
+	} {
+		w := request(`{"platform":"openai","group_ids":` + tc.ids + `}`)
+		require.Equal(t, http.StatusOK, w.Code)
+		var result struct {
+			Data struct {
+				Models []string `json:"models"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, tc.want, result.Data.Models)
+	}
+	for _, payload := range []string{
+		`{"platform":"openai","group_ids":[]}`,
+		`{"platform":"openai","group_ids":[0]}`,
+		`{"platform":"unknown","group_ids":[1]}`,
+		`{"platform":"openai","group_ids":[1,3]}`,
+	} {
+		require.Equal(t, http.StatusBadRequest, request(payload).Code, payload)
+	}
+	require.Equal(t, http.StatusNotFound, request(`{"platform":"openai","group_ids":[1,99]}`).Code)
 }
 
 func TestAvailableChannelGroupModels_UsesAccountWhitelists(t *testing.T) {

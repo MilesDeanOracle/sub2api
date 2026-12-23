@@ -322,7 +322,7 @@
                     <input
                       type="checkbox"
                       :checked="section.group_ids.includes(group.id)"
-                      :disabled="isGroupInOtherChannel(group.id, section.platform)"
+                      :disabled="isGroupInOtherChannel(group.id, section.platform) || (syncing?.source === 'groups' && syncing.platform === section.platform)"
                       class="h-3 w-3 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                       @change="toggleGroupInSection(sIdx, group.id)"
                     />
@@ -456,17 +456,26 @@
 
             <!-- Model Pricing -->
             <div>
-              <div class="mb-1 flex items-center justify-between">
+              <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <label class="input-label text-xs mb-0">{{ t('admin.channels.form.modelPricing', 'Model Pricing') }}</label>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   <button
                     v-if="supportsPricingModelSync(section.platform)"
                     type="button"
-                    @click="syncLatestModels(sIdx)"
-                    :disabled="!!syncingPlatform"
+                    @click="syncModels(sIdx, 'catalog')"
+                    :disabled="!!syncing || submitting"
                     class="text-xs text-gray-500 hover:text-primary-600 disabled:opacity-50"
                   >
-                    {{ syncingPlatform === section.platform ? t('admin.channels.form.syncingModels') : t('admin.channels.form.syncLatestModels') }}
+                    {{ syncing?.platform === section.platform && syncing.source === 'catalog' ? t('admin.channels.form.syncingModels') : t('admin.channels.form.syncLatestModels') }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="syncModels(sIdx, 'groups')"
+                    :disabled="!!syncing || submitting || !section.group_ids.length"
+                    :title="section.group_ids.length ? t('admin.channels.form.syncGroupModelsHint') : t('admin.channels.form.selectGroupsToSync')"
+                    class="text-xs text-[#ff4500] enabled:hover:text-[#d83b00] disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#ff7043] dark:enabled:hover:text-[#ff916e]"
+                  >
+                    {{ syncing?.platform === section.platform && syncing.source === 'groups' ? t('admin.channels.form.syncingModels') : t('admin.channels.form.syncGroupModels') }}
                   </button>
                   <button type="button" @click="addPricingEntry(sIdx)" class="text-xs text-primary-600 hover:text-primary-700">
                     + {{ t('common.add', 'Add') }}
@@ -636,7 +645,7 @@
           <button
             type="submit"
             form="channel-form"
-            :disabled="submitting"
+            :disabled="submitting || !!syncing"
             class="btn btn-primary"
           >
             {{ submitting
@@ -665,14 +674,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
 import type { Channel, ChannelModelPricing, CreateChannelRequest, UpdateChannelRequest, AccountStatsPricingRule } from '@/api/admin/channels'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
-import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, mTokToPerToken, perTokenToMTok, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
+import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, mTokToPerToken, perTokenToMTok, unpricedModels, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
 import type { AdminGroup, GroupPlatform } from '@/types'
 import type { Column } from '@/components/common/types'
 import { platformTextClass, platformBadgeLightClass, platformLabel as catalogPlatformLabel } from '@/utils/platformColors'
@@ -919,9 +928,9 @@ function toggleGroupInSection(sectionIdx: number, groupId: number) {
 }
 
 // ── Pricing helpers ──
-function addPricingEntry(sectionIdx: number) {
+function addPricingEntry(sectionIdx: number, models: string[] = []) {
   form.platforms[sectionIdx].model_pricing.push({
-    models: [],
+    models,
     billing_mode: 'token',
     input_price: null,
     output_price: null,
@@ -941,50 +950,43 @@ function addPricingEntry(sectionIdx: number) {
   })
 }
 
-const syncingPlatform = ref<string | null>(null)
+type SyncSource = 'catalog' | 'groups'
+const syncing = shallowRef<{ platform: GroupPlatform; source: SyncSource } | null>(null)
 
-async function syncLatestModels(sectionIdx: number) {
+async function syncModels(sectionIdx: number, source: SyncSource) {
   const section = form.platforms[sectionIdx]
-  if (!section || syncingPlatform.value || !supportsPricingModelSync(section.platform)) return
-  const platform = section.platform
-  syncingPlatform.value = platform
+  if (!section || syncing.value || submitting.value) return
+  const { platform, group_ids } = section
+  if (source === 'groups' ? !group_ids.length : !supportsPricingModelSync(platform)) return
+  const request = { platform, source }
+  syncing.value = request
   try {
-    const result = await adminAPI.channels.syncPricingModels(platform)
-    // Collect all model names already present in this platform's pricing entries
-    const existingModels = new Set<string>()
-    for (const entry of section.model_pricing) {
-      for (const m of entry.models) existingModels.add(m)
+    const result = source === 'groups'
+      ? await adminAPI.channels.syncGroupModels(platform, [...group_ids])
+      : await adminAPI.channels.syncPricingModels(platform)
+    if (syncing.value !== request || !section.enabled) return
+    if (result === null) {
+      appStore.showError(t('admin.channels.form.groupSyncNeedsUpgrade'))
+      return
     }
-    const newModels = result.models.filter(m => !existingModels.has(m))
+    if (source === 'groups' && !result.models.length) {
+      appStore.showInfo(t('admin.channels.form.noGroupModels'))
+      return
+    }
+    const newModels = unpricedModels(section.model_pricing.flatMap(entry => entry.models), result.models)
     if (newModels.length === 0) {
       appStore.showSuccess(t('admin.channels.form.syncModelsAlreadyUpToDate'))
       return
     }
-    // Add new models as a single new pricing entry (user fills in prices)
-    section.model_pricing.push({
-      models: newModels,
-      billing_mode: 'token',
-      input_price: null,
-      output_price: null,
-      cache_write_price: null,
-      cache_write_1h_price: null,
-      cache_write_12h_price: null,
-      cache_read_price: null,
-      fast_multiplier: null,
-      flex_multiplier: null,
-      ultrafast_multiplier: null,
-      reasoning_effort_multipliers: null,
-      image_input_price: null,
-      image_output_price: null,
-      per_request_price: null,
-      intervals: [],
-      time_pricing: createDefaultTimePricingForm()
-    })
+    // Each channel pricing entry accepts at most 100 models.
+    for (let i = 0; i < newModels.length; i += 100) {
+      addPricingEntry(sectionIdx, newModels.slice(i, i + 100))
+    }
     appStore.showSuccess(t('admin.channels.form.syncModelsSuccess', { count: newModels.length }))
   } catch (error) {
-    appStore.showError(extractApiErrorMessage(error, t('admin.channels.form.syncModelsError')))
+    if (syncing.value === request) appStore.showError(extractApiErrorMessage(error, t('admin.channels.form.syncModelsError')))
   } finally {
-    syncingPlatform.value = null
+    if (syncing.value === request) syncing.value = null
   }
 }
 
@@ -1445,6 +1447,7 @@ function handleSort(key: string, order: 'asc' | 'desc') {
 
 // ── Dialog ──
 function resetForm() {
+  syncing.value = null
   form.name = ''
   form.description = ''
   form.status = 'active'
@@ -1572,7 +1575,7 @@ function closeDialog() {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
+  if (submitting.value || syncing.value) return
   if (!form.name.trim()) {
     appStore.showError(t('admin.channels.nameRequired', 'Please enter a channel name'))
     return
@@ -1788,6 +1791,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  syncing.value = null
   clearTimeout(searchTimeout)
   abortController?.abort()
   document.removeEventListener('click', handleRuleAccountClickOutside)

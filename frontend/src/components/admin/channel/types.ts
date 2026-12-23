@@ -289,6 +289,21 @@ function patternsConflict(a: ModelPattern, b: ModelPattern): boolean {
   return a.prefix.startsWith(b.prefix) || b.prefix.startsWith(a.prefix)
 }
 
+/** 同步时沿用提交校验的匹配规则，不覆盖已定价的模型或通配符。 */
+export function unpricedModels(existing: string[], candidates: string[]): string[] {
+  const patterns = existing.map(toModelPattern)
+  const added: string[] = []
+  for (const name of candidates) {
+    const model = name.trim()
+    if (!model) continue
+    const pattern = toModelPattern(model)
+    if (patterns.some(other => patternsConflict(other, pattern))) continue
+    patterns.push(pattern)
+    added.push(model)
+  }
+  return added
+}
+
 /** 检测模型模式列表中的冲突，返回冲突的两个模式名；无冲突返回 null */
 export function findModelConflict(models: string[]): [string, string] | null {
   const patterns = models.map(toModelPattern)

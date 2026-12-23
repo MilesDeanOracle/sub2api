@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import { getAvailable } from '../channels'
 import type { BillingMode, ChannelStatus, BillingModelSource } from '@/constants/channel'
 
 export type { BillingMode } from '@/constants/channel'
@@ -208,5 +209,25 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
   return data
 }
 
-const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels }
+export async function syncGroupModels(platform: string, groupIds: number[]): Promise<SyncPricingModelsResult | null> {
+  try {
+    const { data } = await apiClient.post<SyncPricingModelsResult>('/admin/channels/pricing/sync-group-models', {
+      platform, group_ids: groupIds
+    })
+    return data
+  } catch (error) {
+    // A dev frontend can run against an older server. Only use its public catalog
+    // if it covers every selection, never silently import a partial list.
+    const apiError = error as { status?: number; code?: number | string }
+    if (apiError?.status !== 404 || apiError.code != null) throw error
+    const groups = new Map((await getAvailable()).map(row => [row.group.id, row.supported_models]))
+    if (groupIds.some(id => !groups.has(id))) return null
+    const models = groupIds.flatMap(id => groups.get(id) ?? [])
+      .filter(model => model.platform === platform || model.platform === 'composite')
+      .map(model => model.name)
+    return { models }
+  }
+}
+
+const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels, syncGroupModels }
 export default channelsAPI
