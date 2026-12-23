@@ -2,7 +2,7 @@
 # 用法：make dev port=8090（也兼容 make dev 8099 / make dev PORT=8090，不传则使用下方 $RemotePort 默认值）
 # 流程与 scripts/dev.sh 一致（Linux/macOS 使用 dev.sh）：
 #   1. 提示输入 SSH 用户名（密码由 ssh 在连接时提示输入，脚本不保存密码）
-#   2. 后台建立隧道 127.0.0.1:8099 -> 隧道服务器 154.51.40.64 上的后端服务
+#   2. 后台建立隧道 127.0.0.1:8099 -> 隧道服务器 43.254.164.2:22 上的后端服务
 #   3. 以 VITE_DEV_PROXY_TARGET=http://127.0.0.1:8099 启动 vite 开发服务器
 #   4. 前端退出（Ctrl+C）时自动关闭隧道
 param([string]$BackendPort = '')
@@ -10,8 +10,8 @@ param([string]$BackendPort = '')
 $ErrorActionPreference = 'Stop'
 
 # ===== 可按需修改的配置 =====
-$TunnelHost = '154.51.40.64'   # 隧道服务器地址
-$SshPort    = 9922             # 隧道服务器 SSH 端口
+$TunnelHost = '43.254.164.2'   # 隧道服务器地址
+$SshPort    = 22               # 隧道服务器 SSH 端口
 $LocalPort  = 8099             # 本机访问后端的端口
 $RemoteHost = '127.0.0.1'      # 后端服务在隧道服务器上的地址
 $RemotePort = 8099             # 后端服务在隧道服务器上的端口
@@ -65,29 +65,20 @@ $tunnel = Start-Process -FilePath $sshExe -ArgumentList @(
 ) -PassThru -NoNewWindow
 
 try {
-    # 3. 等待本地端口就绪（ssh 认证通过后才会开始监听；最多等 ~10 秒）
-    $tunnelReady = $false
-    foreach ($i in 1..50) {
+    # 3. 等待本次 SSH 认证并监听端口，避免密码提示被 Vite 日志覆盖。
+    $wait = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
         if ($tunnel.HasExited) {
-            Write-Host "错误：隧道建立失败（请检查用户名/密码，或本机能否访问 ${TunnelHost}:$SshPort）"
+            Write-Host "错误：SSH 已退出，请检查认证信息、${TunnelHost}:$SshPort 连接和本机 $LocalPort 端口占用。"
             exit 1
         }
-        $client = New-Object System.Net.Sockets.TcpClient
-        try {
-            $async = $client.BeginConnect('127.0.0.1', $LocalPort, $null, $null)
-            if ($async.AsyncWaitHandle.WaitOne(200) -and $client.Connected) {
-                $tunnelReady = $true
-                break
-            }
-        } catch {
-            # 端口未就绪，继续等待
-        } finally {
-            $client.Close()
+        $listener = Get-NetTCPConnection -State Listen -LocalPort $LocalPort -OwningProcess $tunnel.Id -ErrorAction SilentlyContinue
+        if ($listener -and -not $tunnel.HasExited) { break }
+        if ($wait.Elapsed.TotalSeconds -ge 120) {
+            Write-Host "错误：等待 SSH 隧道超时，未启动前端。请重新运行 make dev 并及时完成认证。"
+            exit 1
         }
-        Start-Sleep -Milliseconds 200
-    }
-    if (-not $tunnelReady) {
-        Write-Host '警告：10 秒内未能确认隧道就绪，仍继续启动前端（后端请求可能暂时失败）'
+        Start-Sleep -Milliseconds 500
     }
 
     # 4. 启动前端开发服务器，API 代理指向隧道后的后端
