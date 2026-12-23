@@ -63,7 +63,7 @@ export function extractArtifact(raw: string): PelicanArtifact {
  *   animation code; it still cannot reach the parent or the network.
  */
 export function prepareArtifactDocument(html: string, scriptNonce?: string): string {
-  let doc = html
+  const doc = html
     .replace(/<base\b[^>]*>/gi, '')
     .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)[^>]*>/gi, '')
     .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')

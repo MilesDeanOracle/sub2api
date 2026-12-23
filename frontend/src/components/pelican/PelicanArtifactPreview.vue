@@ -21,7 +21,8 @@
       <iframe
         v-if="!fitContent || stageReady"
         :key="frameKey"
-        :srcdoc="prepared"
+        ref="frameRef"
+        :srcdoc="fitContent ? undefined : prepared"
         :title="title"
         :style="frameStyle"
         :scrolling="fitContent ? 'no' : undefined"
@@ -59,6 +60,7 @@ const { t } = useI18n()
 const stageStyle = computed<CSSProperties>(() => ({ '--pelican-aspect-ratio': props.aspectRatio } as CSSProperties))
 const shellRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
+const frameRef = ref<HTMLIFrameElement | null>(null)
 const stageSize = ref({ width: 0, height: 0 })
 let resizeObserver: ResizeObserver | undefined
 const frameKey = ref(0)
@@ -69,6 +71,14 @@ const scriptNonce = ref<string | undefined>(document.querySelector<HTMLScriptEle
 const prepared = computed(() =>
   props.html ? prepareArtifactDocument(props.html, scriptNonce.value) : ''
 )
+
+// A sized stage doesn't guarantee the iframe has a viewport yet. Commit the
+// frame's layout before inline scripts read innerWidth/innerHeight for canvas.
+watch(frameRef, frame => {
+  if (!frame || !props.fitContent) return
+  frame.getBoundingClientRect()
+  frame.srcdoc = prepared.value
+}, { flush: 'post' })
 
 function parseAspectRatio(value: string): number {
   const parts = value.split('/').map(part => Number(part.trim()))

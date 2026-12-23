@@ -18,6 +18,45 @@ describe('Operations artifact isolation', () => {
     expect(open).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+  it('lays out each fitted iframe before loading canvas scripts, including after a history switch', async () => {
+    const layouts: HTMLIFrameElement[] = []
+    vi.spyOn(HTMLIFrameElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLIFrameElement) {
+      expect(this.parentElement?.classList.contains('pelican-preview-stage')).toBe(true)
+      expect(this.style.width).toBe('1280px')
+      expect(this.style.height).toBe('960px')
+      expect(this.srcdoc).toBeFalsy()
+      layouts.push(this)
+      return new DOMRect(0, 0, 400, 300)
+    })
+    let resize!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback }
+      observe() {}
+      disconnect() {}
+    })
+    const wrapper = mount(PelicanArtifactPreview, {
+      props: { html: '<canvas></canvas><script>document.querySelector("canvas").width = innerWidth</script>', fitContent: true, aspectRatio: '4 / 3' }
+    })
+    try {
+      expect(wrapper.find('iframe').exists()).toBe(false)
+      const stage = wrapper.get('.pelican-preview-stage').element
+      Object.defineProperties(stage, { clientWidth: { value: 400, configurable: true }, clientHeight: { value: 300 } })
+      resize()
+      await flushPromises()
+      expect(layouts).toHaveLength(1)
+      expect(layouts[0].srcdoc).toContain('innerWidth')
+      Object.defineProperty(stage, 'clientWidth', { value: 360 })
+      resize()
+      await flushPromises()
+      expect(wrapper.get('iframe').element).toBe(layouts[0])
+      await wrapper.setProps({ html: '<canvas id="next"></canvas>' })
+      await flushPromises()
+      expect(layouts).toHaveLength(2)
+      expect(layouts[1].srcdoc).toContain('id="next"')
+      expect(layouts[1].getAttribute('sandbox')).toBe('allow-scripts')
+    } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+  })
+
   it('scales the virtual viewport on stage resize including fullscreen', async () => {
     let resize!: () => void
     const disconnect = vi.fn()
