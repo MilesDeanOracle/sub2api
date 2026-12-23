@@ -333,6 +333,8 @@ export default {
       name: '名称',
       health: '健康状态',
       multiplier: '倍率',
+      profit: '利润',
+      profitMargin: '利润率 = (分组倍率 − 账号倍率) ÷ 分组倍率',
       scheduling: '调度',
       platformType: '平台/类型',
       capacity: '容量',

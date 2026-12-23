@@ -236,6 +236,15 @@
           </template>
         </el-table-column>
 
+        <el-table-column v-if="groupId" :label="t('resourcePool.accounts.profit')" width="102" align="center">
+          <template #default="{ row }">
+            <ResourcePoolProfitMargin
+              :group-multiplier="currentGroup?.rate_multiplier"
+              :account-multiplier="row.rate_multiplier ?? 1"
+            />
+          </template>
+        </el-table-column>
+
         <!-- Priority (原系统快捷编辑组件) -->
         <el-table-column prop="priority" sortable="custom" class-name="priority-col" :label="t('admin.accounts.columns.priority')" width="150" align="center">
           <template #default="{ row }">
@@ -449,6 +458,7 @@ import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
 import ResourcePoolMembershipCell from './ResourcePoolMembershipCell.vue'
+import ResourcePoolProfitMargin from './ResourcePoolProfitMargin.vue'
 import type { Account, AccountListItem, AccountUsageInfo, AdminGroup, GroupPlatform, WindowStats } from '@/types'
 
 export interface ResourcePoolAccountFilters {
@@ -496,6 +506,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const currentGroup = computed(() => props.availableGroups.find(group => group.id === props.groupId))
 const isNarrow = useMediaQuery('(max-width: 960px)')
 // 按容器实际宽度渐进显隐次要列,保证核心列永远不被固定操作列遮挡
 // (固定列组合约 580px 起,容量 +130,今日统计 +160,用量窗口 +190)

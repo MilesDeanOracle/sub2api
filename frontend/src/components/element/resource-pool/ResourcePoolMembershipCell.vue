@@ -55,7 +55,7 @@
         v-if="menuOpen"
         ref="menuRef"
         data-testid="membership-menu"
-        class="fixed z-[2000] w-96 max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] bg-white dark:bg-dark-900 border border-slate-200 dark:border-dark-700 rounded-xl shadow-lg overflow-hidden flex flex-col"
+        class="fixed z-[2000] w-[28rem] max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] bg-white dark:bg-dark-900 border border-slate-200 dark:border-dark-700 rounded-xl shadow-lg overflow-hidden flex flex-col"
         :style="menuStyle"
       >
         <div class="flex shrink-0 items-center justify-between px-3 py-2 border-b border-slate-100 dark:border-dark-800">
@@ -85,7 +85,7 @@
             :class="isSelected(group.id)
               ? 'bg-primary-500/10 text-primary-700 dark:text-primary-300 font-medium'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-dark-800'"
-            class="grid w-full min-h-8 grid-cols-[minmax(0,1fr)_minmax(0,max-content)_minmax(0,max-content)_0.875rem] items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors"
+            class="grid w-full min-h-8 grid-cols-[minmax(0,1fr)_repeat(2,minmax(0,max-content))_max-content_0.875rem] items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors"
             @click="toggleOption(group.id)"
           >
             <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -98,6 +98,11 @@
             <span class="min-w-0 whitespace-normal break-all text-right font-mono text-[10px] text-blue-600 dark:text-blue-400" title="当前账号倍率">
               {{ accountMultiplier ?? 1 }}x
             </span>
+            <ResourcePoolProfitMargin
+              :group-multiplier="group.rate_multiplier ?? 1"
+              :account-multiplier="accountMultiplier ?? 1"
+              class="min-w-[7ch] text-right text-[11px]"
+            />
             <svg v-if="isSelected(group.id)" class="w-3.5 h-3.5 text-primary-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
             </svg>
@@ -123,6 +128,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search } from '@element-plus/icons-vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import ResourcePoolProfitMargin from './ResourcePoolProfitMargin.vue'
 import type { AdminGroup } from '@/types'
 
 const props = defineProps<{

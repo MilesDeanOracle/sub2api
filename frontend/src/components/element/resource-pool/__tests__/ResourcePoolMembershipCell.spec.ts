@@ -109,6 +109,25 @@ describe('ResourcePoolMembershipCell', () => {
     expect(wrapper.emitted('change')?.[1]).toEqual([[]])
   })
 
+  it('shows each group’s margin after the account multiplier and updates it when the rate changes', async () => {
+    const wrapper = mountCell([1], {
+      accountMultiplier: 0.7977,
+      compatibleGroups: [
+        { ...allGroups[0], rate_multiplier: 1 },
+        { ...allGroups[1], rate_multiplier: 0.75 }
+      ]
+    })
+    await wrapper.get('[data-testid="membership-trigger"]').trigger('click')
+    const margins = bodyMenu()!.querySelectorAll('[title="当前账号倍率"] + span')
+    expect(Array.from(margins, item => item.textContent?.trim())).toEqual(['20.23%', '-6.36%'])
+    expect(margins[0].classList).toContain('text-green-800')
+    expect(margins[1].classList).toContain('text-red-600')
+
+    await wrapper.setProps({ accountMultiplier: 0.9 })
+    expect(margins[0].textContent?.trim()).toBe('10.00%')
+    expect(margins[0].classList).toContain('text-orange-600')
+  })
+
   it('closes the menu via backdrop click and Escape', async () => {
     const wrapper = mountCell([1])
     await wrapper.get('[data-testid="membership-trigger"]').trigger('click')

@@ -332,6 +332,8 @@ export default {
       name: 'Name',
       health: 'Health',
       multiplier: 'Multiplier',
+      profit: 'Profit',
+      profitMargin: 'Profit margin = (group multiplier − account multiplier) ÷ group multiplier',
       scheduling: 'Scheduling',
       platformType: 'Platform / Type',
       capacity: 'Capacity',
