@@ -1,4 +1,4 @@
-.PHONY: help dev dev-local ensure-env build build-backend build-frontend build-docker build-arm up-file test test-backend test-frontend test-frontend-critical test-marketing-upstream
+.PHONY: help version dev dev-local ensure-env build build-backend build-frontend build-docker build-arm up-file test test-backend test-frontend test-frontend-critical test-marketing-upstream
 
 # 裸 make 仍保持编译行为（help 现在是第一个目标，需显式声明默认目标）
 .DEFAULT_GOAL := build
@@ -54,6 +54,14 @@ help: ## 显示所有可用命令
 else
 help: ## 显示所有可用命令
 	@awk -F ':.*##' '/^##/ { sub(/^## */, ""); print $$0; next } /^[a-zA-Z0-9_-]+:.*##/ { if (!seen[$$1]++) { sub(/^ +/, "", $$2); printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2 } }' $(MAKEFILE_LIST)
+endif
+
+ifeq ($(OS),Windows_NT)
+version: ## 查看当前项目版本（优先使用精确匹配的发布 tag，否则读取 backend/cmd/server/VERSION）
+	@powershell -NoProfile -ExecutionPolicy Bypass -File backend/scripts/resolve-version.ps1
+else
+version: ## 查看当前项目版本（优先使用精确匹配的发布 tag，否则读取 backend/cmd/server/VERSION）
+	@bash backend/scripts/resolve-version.sh
 endif
 
 # make dev port=8090：用 port 变量指定生产服务端口（也兼容 make dev 8090 / make dev PORT=8090）
