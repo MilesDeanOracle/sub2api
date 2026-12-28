@@ -37,6 +37,20 @@ func (l groupModelsLister) models(ctx context.Context, groupID *int64, platform 
 	return l.gatewayService.GetAvailableModels(ctx, groupID, platform)
 }
 
+// compositeModels 返回 composite 路由发现阶段在 platform 下的模型清单。没有
+// catalog 时必须走 GetCompositePlatformModels，与 composite 归属解析保持同一
+// 账号范围（shared simple mode 下不会扩到其他分组）。
+func (l groupModelsLister) compositeModels(ctx context.Context, groupID *int64, platform string) []string {
+	if l.catalog != nil {
+		models, _ := l.catalog.PlatformModels(platform)
+		return models
+	}
+	if l.gatewayService == nil {
+		return nil
+	}
+	return l.gatewayService.GetCompositePlatformModels(ctx, groupID, platform)
+}
+
 // platform 返回分组在 platform 下的模型清单，以及该平台是否存在可调度账号。
 // 账号存在但未声明映射时模型为 nil，调用方应回落平台默认列表。
 func (l groupModelsLister) platform(ctx context.Context, groupID *int64, platform string) ([]string, bool) {
