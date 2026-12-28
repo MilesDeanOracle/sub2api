@@ -54,7 +54,7 @@ describe('header feature entries', () => {
     wrapper.unmount()
   })
 
-  it('shows Pelican only to admins when configured and rejects an empty community link', async () => {
+  it('does not show a Pelican entry in the header and rejects an empty community link', async () => {
     reactive(mocks.app).cachedPublicSettings = {
       pelican_enabled: true, pelican_visibility: 'admin', qq_group_url: ''
     }
@@ -62,7 +62,7 @@ describe('header feature entries', () => {
     expect(wrapper.find('[data-testid="pelican-entry"]').exists()).toBe(false)
     reactive(mocks.auth).isAdmin = true
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="pelican-entry"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pelican-entry"]').exists()).toBe(false)
     const click = new MouseEvent('click', { cancelable: true })
     wrapper.get('[data-testid="qq-group-entry"]').element.dispatchEvent(click)
     expect(click.defaultPrevented).toBe(true)

@@ -31,19 +31,6 @@
           <QqGroupLogo :size="20" class="transition-transform group-hover:-translate-y-0.5" />
           {{ qqGroupName }}
         </a>
-        <!-- Pelican Test badge -->
-        <router-link
-          v-if="pelicanVisible"
-          to="/pelican"
-          data-testid="pelican-entry"
-          :title="t('nav.pelican')"
-          :aria-label="t('nav.pelican')"
-          class="group inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-base font-medium text-gray-700 transition-colors hover:bg-primary-50/70 hover:text-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:text-gray-200 dark:hover:bg-primary-900/20 dark:hover:text-primary-300 2xl:pointer-events-auto"
-          active-class="bg-primary-50/70 text-primary-700"
-        >
-          <PelicanLogo :size="22" class="saturate-75 transition-transform group-hover:-rotate-6" />
-          {{ t('nav.pelican') }}
-        </router-link>
       </div>
       <!-- Left: Mobile Menu Toggle + Page Title -->
       <div class="flex shrink-0 items-center gap-2 sm:gap-4">
@@ -309,14 +296,13 @@ import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
 import { useFeedbackStore } from '@/stores/feedback'
 import Icon from '@/components/icons/Icon.vue'
 import ActivityWalletPill from '@/components/user/dashboard/ActivityWalletPill.vue'
-import PelicanLogo from '@/components/pelican/PelicanLogo.vue'
 import EchoWallLogo from '@/components/feedback/EchoWallLogo.vue'
 import QqGroupLogo from './QqGroupLogo.vue'
 
 // Compatibility fallback for older backends without the community-link setting.
 const QQ_GROUP_URL: string = 'https://qm.qq.com/cgi-bin/qm/qr?k=z77tL_WEPI5-c3fdp_oJDFXJPnXVp-LF&jump_from=webapi&authKey=zR8OIdt3V5nYIkcXWBb70JeuoBtdsLIjNOMUM4+1uO9VaXPcidkgKvdn6DU4q0J5'
 import { sanitizeUrl } from '@/utils/url'
-import { FeatureFlags, isFeatureFlagEnabled, isPelicanVisible } from '@/utils/featureFlags'
+import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 
@@ -331,7 +317,6 @@ const qqGroupName = computed(() => {
 })
 const qqGroupEnabled = computed(() => isFeatureFlagEnabled(FeatureFlags.qqGroup))
 const feedbackEnabled = computed(() => isFeatureFlagEnabled(FeatureFlags.feedback))
-const pelicanVisible = computed(() => isPelicanVisible(appStore.cachedPublicSettings, authStore.isAdmin))
 function onQqGroupClick(event: MouseEvent) {
   if (qqGroupUrl.value) return
   event.preventDefault()
