@@ -69,6 +69,12 @@ func ProvideUserUsageAnalyticsReader(repo service.UsageLogRepository) service.Us
 	return repo
 }
 
+func ProvideAdminGroupRepository(client *ent.Client, db *sql.DB, monitors *service.ChannelMonitorService) service.AdminGroupRepository {
+	repo := newGroupRepositoryWithSQL(client, db)
+	repo.unscheduleMonitor = monitors.UnscheduleDeleted
+	return repo
+}
+
 // ProviderSet is the Wire provider set for all repositories
 var ProviderSet = wire.NewSet(
 	NewOperationsRepository,
@@ -78,7 +84,7 @@ var ProviderSet = wire.NewSet(
 	NewMCPOAuthRepository,
 	NewAPIKeyRepository,
 	NewGroupRepository,
-	NewAdminGroupRepository,
+	ProvideAdminGroupRepository,
 	NewCompositeModelRouteRepository,
 	NewAccountRepository,
 	NewAdminAccountRepository,

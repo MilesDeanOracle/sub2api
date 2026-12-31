@@ -223,6 +223,28 @@ export default {
   },
 
   resourcePool: {
+    monitor: {
+      add: '为「{name}」新增监控',
+      remove: '删除监控「{name}」',
+      removeTitle: '删除监控',
+      removeConfirm: '确定删除监控「{name}」吗？该监控及其检测历史将永久删除，API Key 会保留。',
+      removeFailed: '删除监控失败',
+      active: '已监控',
+      stopped: '已停用',
+      none: '未监控',
+      unknown: '状态未知',
+      selectModel: '搜索并选择主模型',
+      selectExtras: '搜索并选择附加模型（可多选）',
+      modelsFailed: '无法加载分组模型。',
+      modelsEmpty: '当前分组在该平台下暂无可用模型。',
+      retry: '重新加载',
+      keyHint: '仅显示当前账号在「{name}」分组下的可用 Key。',
+      newKey: '新增监控 Key',
+      duplicateKey: '已有同名 Key「{name}」，无法重复创建。请从列表选择或前往 API Key 管理查看。',
+      replaceWarning: '「{name}」已停用或过期。删除重建后旧 Key 将永久失效，使用旧 Key 的其他监控或应用需要手动更新。',
+      replaceKey: '确认删除并重建',
+      keyNameTooLong: '监控 Key 名称超过 100 字节，请缩短分组名称或选择已有 Key。'
+    },
     title: '资源池管理',
     description: '在同一工作区维护账号、分组关系与调度优先级。',
     navigator: {
@@ -402,7 +424,7 @@ export default {
       groupDuplicated: '资源池已复制',
       groupDeleted: '资源池已删除，池内账号不会被删除',
       deleteGroupTitle: '删除资源池',
-      deleteGroupWarning: '确定删除资源池「{name}」吗？只会删除分组关系，账号本身不会被删除。',
+      deleteGroupWarning: '确定删除资源池「{name}」吗？分组关系、分组名称为「{name}」的全部监控及其检测历史将永久删除，包括已停用的监控。账号和 API Key 会保留。',
       accountDuplicated: '账号已复制',
       deleteAccountTitle: '删除账号',
       deleteAccountWarning: '确定永久删除账号「{name}」吗？',

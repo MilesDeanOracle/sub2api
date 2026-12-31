@@ -157,7 +157,13 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
   return update(id, { status })
 }
 
+export async function createMonitorKey(groupId: number, replaceId?: number): Promise<ApiKey> {
+  const { data } = await apiClient.post<ApiKey>('/keys/monitor', { group_id: groupId, replace_id: replaceId })
+  return data
+}
+
 export const keysAPI = {
+  createMonitorKey,
   list,
   getById,
   create,

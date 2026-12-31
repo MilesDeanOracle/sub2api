@@ -254,6 +254,16 @@ func parseListEnabled(raw string) *bool {
 
 // --- Handlers ---
 
+// GroupStatus returns configuration state without loading credentials or probe history.
+func (h *ChannelMonitorHandler) GroupStatus(c *gin.Context) {
+	status, err := h.monitorService.GroupStatus(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, status)
+}
+
 // List GET /api/v1/admin/channel-monitors
 func (h *ChannelMonitorHandler) List(c *gin.Context) {
 	page, pageSize := response.ParsePagination(c)

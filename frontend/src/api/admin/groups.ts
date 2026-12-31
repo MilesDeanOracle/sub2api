@@ -263,6 +263,10 @@ export async function deleteGroup(id: number): Promise<{ message: string }> {
   return data
 }
 
+export async function deleteResourcePool(id: number): Promise<void> {
+  await apiClient.delete(`/admin/groups/${id}`, { params: { delete_monitors: true } })
+}
+
 /**
  * Toggle group status
  * @param id - Group ID
@@ -539,6 +543,7 @@ export const groupsAPI = {
   duplicate,
   update,
   delete: deleteGroup,
+  deleteResourcePool,
   toggleStatus,
   getStats,
   getGroupApiKeys,

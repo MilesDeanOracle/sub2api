@@ -511,7 +511,15 @@ export async function listProbeAnomalies(
   return data
 }
 
+export type GroupMonitorSummary = Pick<ChannelMonitor, 'id' | 'name' | 'primary_model' | 'enabled'>
+
+export async function groupStatus(): Promise<Record<string, GroupMonitorSummary[]>> {
+  const { data } = await apiClient.get<Record<string, GroupMonitorSummary[]>>('/admin/channel-monitors/group-status')
+  return data
+}
+
 export const channelMonitorAPI = {
+  groupStatus,
   list,
   get,
   create,

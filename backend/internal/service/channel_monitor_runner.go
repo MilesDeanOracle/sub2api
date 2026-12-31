@@ -424,7 +424,7 @@ func (r *ChannelMonitorRunner) runOne(ctx context.Context, id int64, name string
 	}()
 
 	if _, err := r.svc.RunCheck(ctx, id); err != nil {
-		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) {
+		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) || errors.Is(err, ErrChannelMonitorNotFound) {
 			r.Unschedule(id)
 		}
 		slog.Warn("channel_monitor: run check failed",
@@ -478,8 +478,8 @@ func (r *ChannelMonitorRunner) runCycle(taskCtx context.Context, task *scheduled
 
 	m, err := r.svc.LoadForProbe(ctx, task.id)
 	if err != nil {
-		// 周期尚未开始（无探测结果）：丢弃并释放 in-flight；解密失败撤销任务。
-		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) {
+		// Another instance may have deleted this monitor since the last probe.
+		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) || errors.Is(err, ErrChannelMonitorNotFound) {
 			r.Unschedule(task.id)
 		}
 		slog.Warn("channel_monitor: load monitor for probe failed",

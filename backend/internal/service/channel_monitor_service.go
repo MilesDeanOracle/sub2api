@@ -25,6 +25,7 @@ type ChannelMonitorRepository interface {
 	Update(ctx context.Context, m *ChannelMonitor) error
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params ChannelMonitorListParams) ([]*ChannelMonitor, int64, error)
+	GroupStatus(ctx context.Context) (map[string][]GroupMonitorSummary, error)
 	FindByDuplicateOperationID(ctx context.Context, operationID string) (*ChannelMonitor, error)
 
 	// 调度器辅助
@@ -106,6 +107,18 @@ type ChannelMonitorService struct {
 }
 
 const maxChannelMonitorNameRunes = 100
+
+// GroupMonitorSummary exposes only the fields needed to identify a monitor in the pool header.
+type GroupMonitorSummary struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	PrimaryModel string `json:"primary_model"`
+	Enabled      bool   `json:"enabled"`
+}
+
+func (s *ChannelMonitorService) GroupStatus(ctx context.Context) (map[string][]GroupMonitorSummary, error) {
+	return s.repo.GroupStatus(ctx)
+}
 
 // ChannelMonitorDuplicateOperationIDMetadataKey is stored in the existing
 // extra_headers JSON column to avoid a schema migration. The colon makes it an
@@ -620,10 +633,15 @@ func (s *ChannelMonitorService) Delete(ctx context.Context, id int64) error {
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("delete channel monitor: %w", err)
 	}
+	s.UnscheduleDeleted(id)
+	return nil
+}
+
+// UnscheduleDeleted stops a monitor only after the deleting transaction commits.
+func (s *ChannelMonitorService) UnscheduleDeleted(id int64) {
 	if s.scheduler != nil {
 		s.scheduler.Unschedule(id)
 	}
-	return nil
 }
 
 // ListHistory 列出某个监控最近的检测历史。

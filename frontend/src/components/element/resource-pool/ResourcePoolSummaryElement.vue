@@ -17,9 +17,26 @@
 
         <div class="space-y-1.5 min-w-0 flex-1">
           <div class="flex items-center flex-wrap gap-2">
-            <h2 class="text-lg font-bold text-gray-900 dark:text-gray-100 tracking-tight m-0">
+            <h2 class="max-w-full break-all text-lg font-bold text-gray-900 dark:text-gray-100 tracking-tight m-0">
               {{ group.name }}
             </h2>
+            <button
+              v-if="monitorEnabled"
+              type="button"
+              class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-primary-300 bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700 transition-colors hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-950/40 dark:text-primary-300 dark:hover:bg-primary-900"
+              :title="t('resourcePool.monitor.add', { name: group.name })"
+              :data-testid="`pool-add-monitor-${group.id}`"
+              @click="onCommand('add-monitor')"
+            >
+              <Icon name="plus" size="sm" />
+              {{ t('admin.channelMonitor.createButton') }}
+            </button>
+            <ResourcePoolMonitorPills
+              v-if="monitorEnabled && monitors?.length"
+              :key="group.id"
+              :monitors="monitors"
+              @deleted="emit('monitor-deleted', $event)"
+            />
 
             <!-- Multiplier Tag（双击快捷修改倍率） -->
             <input
@@ -197,15 +214,22 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { Icon } from '@/components/icons'
 import type { AdminGroup } from '@/types'
+import type { GroupMonitorSummary } from '@/api/admin/channelMonitor'
+import ResourcePoolMonitorPills from './ResourcePoolMonitorPills.vue'
 
 const props = defineProps<{
   group: AdminGroup | null
+  monitorEnabled?: boolean
+  monitors?: GroupMonitorSummary[]
   scope?: 'all' | 'ungrouped' | 'issues' | 'group'
   allCount?: number
   ungroupedCount?: number
 }>()
 
-const emit = defineEmits<{ action: [command: string, payload?: number | boolean] }>()
+const emit = defineEmits<{
+  action: [command: string, payload?: number | boolean]
+  'monitor-deleted': [id: number]
+}>()
 const { t } = useI18n()
 
 function onCommand(command: string | number | object) {

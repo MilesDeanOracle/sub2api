@@ -226,6 +226,29 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 	})
 }
 
+// CreateMonitorKey creates a group-bound key for the signed-in user.
+func (h *APIKeyHandler) CreateMonitorKey(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	var req struct {
+		GroupID   int64 `json:"group_id" binding:"gt=0"`
+		ReplaceID int64 `json:"replace_id" binding:"gte=0"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid monitor key request")
+		return
+	}
+	key, err := h.apiKeyService.CreateMonitorKey(c.Request.Context(), subject.UserID, req.GroupID, req.ReplaceID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, dto.APIKeyFromService(key))
+}
+
 // Update handles updating an API key
 // PUT /api/v1/api-keys/:id
 func (h *APIKeyHandler) Update(c *gin.Context) {

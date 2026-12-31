@@ -502,6 +502,14 @@ func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group 
 
 // Create 创建API Key
 func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIKeyRequest) (*APIKey, error) {
+	return s.create(ctx, userID, req, nil)
+}
+
+func (s *APIKeyService) CreateMonitorKey(ctx context.Context, userID, groupID, replaceID int64) (*APIKey, error) {
+	return s.create(ctx, userID, CreateAPIKeyRequest{GroupID: &groupID}, &replaceID)
+}
+
+func (s *APIKeyService) create(ctx context.Context, userID int64, req CreateAPIKeyRequest, monitorReplaceID *int64) (*APIKey, error) {
 	if err := validateCreateAPIKeyRequest(req); err != nil {
 		return nil, err
 	}
@@ -535,6 +543,12 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		// 检查用户是否可以绑定该分组
 		if !s.canUserBindGroup(ctx, user, group) {
 			return nil, ErrGroupNotAllowed
+		}
+		if monitorReplaceID != nil {
+			req.Name = "监控-" + group.Name
+			if len(html.EscapeString(req.Name)) > 100 {
+				return nil, infraerrors.BadRequest("MONITOR_KEY_NAME_TOO_LONG", "monitor key name exceeds 100 bytes")
+			}
 		}
 	}
 
@@ -578,10 +592,6 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 	}
 
-	if err := s.checkAPIKeyCreateLimits(ctx, userID); err != nil {
-		return nil, err
-	}
-
 	// 创建API Key记录
 	apiKey := &APIKey{
 		UserID:      userID,
@@ -604,7 +614,15 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		apiKey.ExpiresAt = &expiresAt
 	}
 
-	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+	if monitorReplaceID != nil {
+		err = s.saveMonitorKey(ctx, apiKey, *monitorReplaceID)
+	} else {
+		if err := s.checkAPIKeyCreateLimits(ctx, userID); err != nil {
+			return nil, err
+		}
+		err = s.apiKeyRepo.Create(ctx, apiKey)
+	}
+	if err != nil {
 		// 并发创建可能在校验之后抢到同一个 Key（唯一约束冲突），
 		// 对外仍返回同一个通用错误，避免泄露存在性。
 		if isCustomKey && errors.Is(err, ErrAPIKeyExists) {
@@ -619,6 +637,63 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	s.compileAPIKeyIPRules(apiKey)
 
 	return apiKey, nil
+}
+
+// Serialize monitor-key creation per owner, including the no-existing-key case.
+type monitorKeyLocker interface {
+	WithMonitorKeyLock(context.Context, int64, string, func(context.Context, []APIKey) error) error
+}
+
+func monitorKeyReplacement(matches []APIKey, groupID, replaceID int64) (*APIKey, error) {
+	if len(matches) == 0 && replaceID == 0 {
+		return nil, nil
+	}
+	conflict := infraerrors.Conflict("MONITOR_KEY_EXISTS", "a key with this name already exists")
+	if len(matches) != 1 {
+		return nil, conflict
+	}
+	old := &matches[0]
+	if old.GroupID == nil || *old.GroupID != groupID ||
+		(old.Status != "inactive" && old.Status != StatusDisabled && old.Status != StatusExpired && !old.IsExpired()) {
+		return nil, conflict
+	}
+	if replaceID == 0 {
+		return nil, infraerrors.Conflict("MONITOR_KEY_REPLACE_REQUIRED", "confirm replacement of the inactive or expired key").
+			WithMetadata(map[string]string{"replace_id": strconv.FormatInt(old.ID, 10)})
+	}
+	if old.ID != replaceID {
+		return nil, conflict
+	}
+	return old, nil
+}
+
+func (s *APIKeyService) saveMonitorKey(ctx context.Context, key *APIKey, replaceID int64) error {
+	locker, ok := s.apiKeyRepo.(monitorKeyLocker)
+	if !ok {
+		return errors.New("monitor key transaction unavailable")
+	}
+	var old *APIKey
+	err := locker.WithMonitorKeyLock(ctx, key.UserID, key.Name, func(txCtx context.Context, matches []APIKey) error {
+		var err error
+		old, err = monitorKeyReplacement(matches, *key.GroupID, replaceID)
+		if err != nil {
+			return err
+		}
+		if old != nil {
+			if err := s.apiKeyRepo.DeleteWithAudit(txCtx, old.ID); err != nil {
+				return err
+			}
+		}
+		if err := s.checkAPIKeyCreateLimits(txCtx, key.UserID); err != nil {
+			return err
+		}
+		return s.apiKeyRepo.Create(txCtx, key)
+	})
+	if err == nil && old != nil {
+		s.InvalidateAuthCacheByKey(ctx, old.Key)
+		s.lastUsedTouchL1.Delete(old.ID)
+	}
+	return err
 }
 
 // List 获取用户的API Key列表

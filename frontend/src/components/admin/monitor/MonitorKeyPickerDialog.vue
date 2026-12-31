@@ -3,12 +3,36 @@
     :show="show"
     :title="t('admin.channelMonitor.form.selectKeyTitle')"
     width="wide"
+    :show-close-button="!creating"
+    :close-on-escape="!creating"
     @close="$emit('close')"
   >
     <div class="space-y-3">
       <p class="text-xs text-gray-500 dark:text-gray-400">
-        {{ t('admin.channelMonitor.form.selectKeyHint') }}
+        {{ poolGroup ? t('resourcePool.monitor.keyHint', { name: poolGroup.name }) : t('admin.channelMonitor.form.selectKeyHint') }}
       </p>
+
+      <div v-if="poolGroup" class="flex flex-wrap items-center justify-between gap-2">
+        <span class="break-all text-sm font-medium">{{ keyName }}</span>
+        <button
+          v-if="!replaceId"
+          type="button"
+          class="btn btn-primary"
+          data-testid="create-monitor-key"
+          :disabled="creating || loading"
+          @click="createKey"
+        >{{ creating ? t('common.submitting') : t('resourcePool.monitor.newKey') }}</button>
+        <div v-else class="w-full rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200" role="alert">
+          {{ t('resourcePool.monitor.replaceWarning', { name: keyName }) }}
+          <div class="mt-2 flex justify-end gap-2">
+            <button type="button" class="btn btn-secondary" :disabled="creating" @click="replaceId = undefined">{{ t('common.cancel') }}</button>
+            <button type="button" class="btn btn-danger" data-testid="replace-monitor-key" :disabled="creating" @click="createKey">
+              {{ creating ? t('common.submitting') : t('resourcePool.monitor.replaceKey') }}
+            </button>
+          </div>
+        </div>
+        <p v-if="keyError" class="w-full text-sm text-red-600 dark:text-red-400" role="alert">{{ keyError }}</p>
+      </div>
 
       <div class="relative">
         <input
@@ -42,7 +66,7 @@
               v-for="k in filteredKeys"
               :key="k.id"
               class="cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700"
-              @click="$emit('pick', k)"
+              @click="!creating && $emit('pick', k)"
             >
               <td class="px-3 py-2 font-medium text-gray-900 dark:text-white">{{ k.name }}</td>
               <td class="px-3 py-2 font-mono text-xs text-gray-500 dark:text-gray-400">{{ maskApiKey(k.key) }}</td>
@@ -64,7 +88,7 @@
     </div>
     <template #footer>
       <div class="flex justify-end">
-        <button @click="$emit('close')" class="btn btn-secondary">
+        <button :disabled="creating" @click="$emit('close')" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
       </div>
@@ -75,7 +99,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { ApiKey } from '@/types'
+import type { AdminGroup, ApiKey } from '@/types'
+import { keysAPI } from '@/api/keys'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Provider } from '@/api/admin/channelMonitor'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
@@ -86,12 +112,13 @@ const props = withDefaults(defineProps<{
   loading: boolean
   keys: ApiKey[]
   provider: Provider
+  poolGroup?: Pick<AdminGroup, 'id' | 'name'>
   userGroupRates?: Record<number, number>
 }>(), {
   userGroupRates: () => ({}),
 })
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'close'): void
   (e: 'pick', key: ApiKey): void
 }>()
@@ -99,15 +126,48 @@ defineEmits<{
 const { t } = useI18n()
 
 const search = ref('')
+const creating = ref(false)
+const keyName = computed(() => `监控-${props.poolGroup?.name ?? ''}`)
+const replaceId = ref<number>()
+const keyError = ref('')
+
+async function createKey() {
+  if (!props.poolGroup || creating.value || props.loading) return
+  creating.value = true
+  keyError.value = ''
+  try {
+    const key = await keysAPI.createMonitorKey(props.poolGroup.id, replaceId.value)
+    emit('pick', key)
+  } catch (err) {
+    const { reason, metadata } = err as { reason?: string; metadata?: { replace_id?: string } }
+    const id = Number(metadata?.replace_id)
+    replaceId.value = undefined
+    if (reason === 'MONITOR_KEY_REPLACE_REQUIRED' && Number.isSafeInteger(id) && id > 0) {
+      replaceId.value = id
+    } else if (reason === 'MONITOR_KEY_EXISTS') {
+      keyError.value = t('resourcePool.monitor.duplicateKey', { name: keyName.value })
+    } else if (reason === 'MONITOR_KEY_NAME_TOO_LONG') {
+      keyError.value = t('resourcePool.monitor.keyNameTooLong')
+    } else {
+      keyError.value = extractApiErrorMessage(err, t('common.error'))
+    }
+  } finally {
+    creating.value = false
+  }
+}
 
 watch(() => props.show, (shown) => {
-  if (!shown) search.value = ''
+  if (!shown) {
+    search.value = ''
+    replaceId.value = undefined
+    keyError.value = ''
+  }
 })
 
 const filteredKeys = computed<ApiKey[]>(() => {
   const q = search.value.trim().toLowerCase()
   return props.keys.filter((k) => {
-    if (k.group?.platform !== props.provider) return false
+    if (props.poolGroup ? k.group_id !== props.poolGroup.id : k.group?.platform !== props.provider) return false
     if (!q) return true
     return (
       k.name.toLowerCase().includes(q) ||

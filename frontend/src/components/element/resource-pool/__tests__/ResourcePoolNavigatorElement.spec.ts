@@ -34,6 +34,19 @@ function mountNavigator(scope: 'all' | 'ungrouped' | 'group' = 'all', groupId?: 
 }
 
 describe('ResourcePoolNavigatorElement', () => {
+  it('shows monitor status without an add button in the navigator', async () => {
+    const wrapper = mountNavigator()
+    expect(wrapper.find('[data-testid="pool-add-monitor-1"]').exists()).toBe(false)
+    await wrapper.setProps({ monitorStatus: new Map([['Claude 主池', true]]) })
+    expect(wrapper.get('[data-testid="pool-group-1"]').text()).toContain('resourcePool.monitor.active')
+    expect(wrapper.get('[data-testid="pool-group-2"]').text()).toContain('resourcePool.monitor.none')
+    expect(wrapper.find('[data-testid^="pool-add-monitor-"]').exists()).toBe(false)
+    await wrapper.setProps({ monitorStatus: new Map([['Claude 主池', false]]) })
+    expect(wrapper.get('[data-testid="pool-group-1"]').text()).toContain('resourcePool.monitor.stopped')
+    await wrapper.setProps({ monitorStatus: null })
+    expect(wrapper.text()).toContain('resourcePool.monitor.unknown')
+  })
+
   it('renders synthetic pools and platform-grouped real pools with counts', () => {
     const wrapper = mountNavigator()
     expect(wrapper.text()).toContain('resourcePool.navigator.allAccounts')

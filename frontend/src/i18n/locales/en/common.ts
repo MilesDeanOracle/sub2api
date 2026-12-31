@@ -223,6 +223,28 @@ export default {
   },
 
   resourcePool: {
+    monitor: {
+      add: 'Add monitor for {name}',
+      remove: 'Delete monitor “{name}”',
+      removeTitle: 'Delete monitor',
+      removeConfirm: 'Delete monitor “{name}”? This permanently removes the monitor and its check history. The API key will be kept.',
+      removeFailed: 'Failed to delete monitor',
+      active: 'Monitored',
+      stopped: 'Disabled',
+      none: 'Unmonitored',
+      unknown: 'Unknown',
+      selectModel: 'Search and select a primary model',
+      selectExtras: 'Search and select additional models',
+      modelsFailed: 'Could not load group models.',
+      modelsEmpty: 'No models are available for this group on the selected platform.',
+      retry: 'Reload',
+      keyHint: 'Only usable keys from your account bound to {name} are shown.',
+      newKey: 'Create monitor key',
+      duplicateKey: 'A key named “{name}” already exists. Select it below or check API key management.',
+      replaceWarning: '“{name}” is disabled or expired. Replacing it permanently invalidates the old key. Other monitors and apps using it will need to be updated manually.',
+      replaceKey: 'Delete and recreate',
+      keyNameTooLong: 'The monitor key name exceeds 100 bytes. Shorten the group name or select an existing key.'
+    },
     title: 'Resource Pool Management',
     description: 'Manage accounts, group memberships, and scheduling priority in one workspace.',
     navigator: {
@@ -401,7 +423,7 @@ export default {
       groupDuplicated: 'Resource pool duplicated',
       groupDeleted: 'Resource pool deleted; its accounts were preserved',
       deleteGroupTitle: 'Delete resource pool',
-      deleteGroupWarning: 'Delete “{name}”? Only memberships are removed; accounts are never deleted.',
+      deleteGroupWarning: 'Delete “{name}”? This permanently removes memberships, all monitors with the group name “{name}” (including disabled monitors), and their check history. Accounts and API keys will be kept.',
       accountDuplicated: 'Account duplicated',
       deleteAccountTitle: 'Delete account',
       deleteAccountWarning: 'Permanently delete “{name}”?',

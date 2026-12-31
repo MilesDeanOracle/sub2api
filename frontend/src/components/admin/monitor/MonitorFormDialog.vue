@@ -36,7 +36,7 @@
         <label class="input-label">{{ t('admin.channelMonitor.form.provider') }} <span class="text-red-500">*</span></label>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
-            v-for="opt in providerOptions"
+            v-for="opt in visibleProviders"
             :key="opt.value"
             type="button"
             :data-testid="`monitor-provider-${opt.value}`"
@@ -125,7 +125,14 @@
         <p v-if="editing && editing.api_key_masked" class="mt-1 text-xs text-gray-400">{{ editing.api_key_masked }}</p>
       </div>
 
-      <div v-if="usesProbePart">
+      <ResourcePoolMonitorModels
+        v-if="usesProbePart && poolGroup"
+        :group="poolGroup"
+        :provider="form.provider"
+        v-model:primary="form.primary_model"
+        v-model:extras="form.extra_models"
+      />
+      <div v-else-if="usesProbePart">
         <label class="input-label">{{ t('admin.channelMonitor.form.primaryModel') }} <span class="text-red-500">*</span></label>
         <input
           v-model="form.primary_model"
@@ -138,7 +145,7 @@
         />
       </div>
 
-      <div v-if="usesProbePart">
+      <div v-if="usesProbePart && !poolGroup">
         <label class="input-label">{{ t('admin.channelMonitor.form.extraModels') }}</label>
         <ModelTagInput
           :models="form.extra_models"
@@ -150,7 +157,7 @@
 
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.groupName') }}</label>
-        <input v-model="form.group_name" type="text" class="input" :placeholder="t('admin.channelMonitor.form.groupNamePlaceholder')" />
+        <input v-model="form.group_name" :readonly="!!poolGroup" type="text" class="input" :placeholder="t('admin.channelMonitor.form.groupNamePlaceholder')" />
       </div>
 
       <div>
@@ -225,6 +232,7 @@
     :show="showKeyPicker"
     :loading="myKeysLoading"
     :keys="myActiveKeys"
+    :pool-group="poolGroup"
     :provider="form.provider"
     :user-group-rates="userGroupRates"
     @close="showKeyPicker = false"
@@ -250,7 +258,8 @@ import type {
   UpdateParams,
 } from '@/api/admin/channelMonitor'
 import type { ChannelMonitorTemplate } from '@/api/admin/channelMonitorTemplate'
-import type { ApiKey } from '@/types'
+import type { AdminGroup, ApiKey } from '@/types'
+import ResourcePoolMonitorModels from '@/components/element/resource-pool/ResourcePoolMonitorModels.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Select from '@/components/common/Select.vue'
@@ -291,6 +300,7 @@ import {
 const props = defineProps<{
   show: boolean
   monitor: ChannelMonitor | null
+  poolGroup?: Pick<AdminGroup, 'id' | 'name' | 'platform'>
 }>()
 
 const emit = defineEmits<{
@@ -484,6 +494,9 @@ const providerOptions = computed<ProviderOption[]>(() => [
   { value: PROVIDER_OLLAMA_CLOUD, label: t('monitorCommon.providers.ollama_cloud') },
 ])
 
+const poolProvider = computed(() => providerOptions.value.find(option => option.value === props.poolGroup?.platform))
+const visibleProviders = computed(() => poolProvider.value ? [poolProvider.value] : providerOptions.value)
+
 // 国产 provider 预填的官方 endpoint（仅探活侧；配额模式 endpoint 可留空）。
 const PROVIDER_DEFAULT_ENDPOINTS: Partial<Record<Provider, string>> = {
   [PROVIDER_KIMI]: DEFAULT_KIMI_ENDPOINT,
@@ -602,7 +615,7 @@ async function loadLinkedAccounts(search = '') {
     const res = await adminAPI.accounts.list(
       1,
       50,
-      { platform: form.provider, ...(search ? { search } : {}) },
+      { platform: form.provider, ...(props.poolGroup ? { group: String(props.poolGroup.id) } : {}), ...(search ? { search } : {}) },
       { signal: controller.signal },
     )
     if (seq !== accountSearchSeq) return
@@ -695,6 +708,11 @@ function selectProvider(provider: Provider) {
     form.check_mode = CHECK_MODE_PROBE
     if (form.primary_model.trim() === 'quota') form.primary_model = ''
   }
+  if (props.poolGroup) {
+    form.primary_model = ''
+    form.extra_models = []
+    return
+  }
   if (provider === PROVIDER_GROK) {
     if (!form.endpoint.trim()) form.endpoint = DEFAULT_GROK_ENDPOINT
     if (!form.primary_model.trim()) form.primary_model = DEFAULT_GROK_MODEL
@@ -729,18 +747,18 @@ watch(() => form.api_mode, () => {
 
 function resetForm() {
   suppressFormWatchers = true
-  form.name = ''
-  form.provider = PROVIDER_ANTHROPIC
+  form.name = props.poolGroup?.name ?? ''
+  form.provider = props.poolGroup ? (poolProvider.value?.value ?? PROVIDER_OPENAI) : PROVIDER_ANTHROPIC
   form.api_mode = API_MODE_CHAT_COMPLETIONS
-  form.check_mode = CHECK_MODE_PROBE
+  form.check_mode = form.provider === PROVIDER_ANTIGRAVITY ? CHECK_MODE_QUOTA : CHECK_MODE_PROBE
   form.account_id = null
   pinnedAccount.value = null
   accountHydrationFailed.value = false
-  form.endpoint = ''
+  form.endpoint = props.poolGroup ? window.location.origin : ''
   form.api_key = ''
   form.primary_model = ''
   form.extra_models = []
-  form.group_name = ''
+  form.group_name = props.poolGroup?.name ?? ''
   form.interval_seconds = systemDefaultInterval.value
   form.jitter_seconds = 0
   form.enabled = true
@@ -776,7 +794,7 @@ function loadFromMonitor(m: ChannelMonitor) {
 // Re-sync form whenever the dialog is opened or the target monitor changes.
 // 同时拉取模板列表（cache 过的话一次性返回）。
 watch(
-  () => [props.show, props.monitor] as const,
+  () => [props.show, props.monitor, props.poolGroup?.id] as const,
   ([show, m]) => {
     if (!show) return
     void loadTemplates()
@@ -790,16 +808,27 @@ function useCurrentDomain() {
   form.endpoint = window.location.origin
 }
 
+async function loadActiveKeys() {
+  if (!props.poolGroup) return (await keysAPI.list(1, 100, { status: 'active' })).items || []
+  const group_id = props.poolGroup.id
+  const keys: ApiKey[] = []
+  for (let page = 1; ; page++) {
+    const res = await keysAPI.list(page, 100, { status: 'active', group_id })
+    keys.push(...res.items.filter(k => k.group_id === group_id && !(k.quota > 0 && k.quota_used >= k.quota)))
+    if (!res.items.length || page >= (res.pages ?? 1)) return keys
+  }
+}
+
 async function openMyKeyPicker() {
   showKeyPicker.value = true
-  if (myActiveKeys.value.length > 0) return
+  if (myKeysLoading.value || (!props.poolGroup && myActiveKeys.value.length > 0)) return
+  myActiveKeys.value = []
   myKeysLoading.value = true
   try {
-    const [res, rates] = await Promise.all([
-      keysAPI.list(1, 100, { status: 'active' }),
+    const [items, rates] = await Promise.all([
+      loadActiveKeys(),
       userGroupsAPI.getUserGroupRates(),
     ])
-    const items = res.items || []
     const now = Date.now()
     myActiveKeys.value = items.filter(k => {
       if (k.status !== 'active') return false

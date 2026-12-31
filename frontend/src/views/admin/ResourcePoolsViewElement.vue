@@ -141,6 +141,7 @@
               :ungrouped-count="ungroupedCount"
               :limited-count="limitedCount"
               :loading="groupsLoading"
+              :monitor-status="monitorStatus"
               @select="applySelection"
               @create="openCreateGroup"
               @refresh="refreshWorkspace"
@@ -152,6 +153,9 @@
             <!-- Pool Hero Summary / Scope Overview -->
             <ResourcePoolSummaryElement
               :group="selectedGroup"
+              :monitor-enabled="monitorEnabled"
+              :monitors="selectedGroup ? groupMonitors?.get(selectedGroup.name.trim()) : undefined"
+              @monitor-deleted="onMonitorDeleted"
               :scope="scope"
               :all-count="allCount"
               :ungrouped-count="ungroupedCount"
@@ -210,11 +214,22 @@
             :ungrouped-count="ungroupedCount"
             :limited-count="limitedCount"
             :loading="groupsLoading"
+            :monitor-status="monitorStatus"
             @select="selection => { applySelection(selection); navigatorDrawer = false }"
             @create="openCreateGroup"
             @refresh="refreshWorkspace"
           />
         </el-drawer>
+
+        <MonitorFormDialog
+          v-if="monitorEnabled && monitorGroup"
+          :key="monitorGroup.id"
+          show
+          :monitor="null"
+          :pool-group="monitorGroup"
+          @close="monitorGroup = null"
+          @saved="loadMonitorStatus"
+        />
 
         <!-- Original system group form dialog -->
         <BaseDialog
@@ -382,7 +397,12 @@ import {
   Plus,
   Refresh
 } from '@element-plus/icons-vue'
-import { accountsAPI, groupsAPI, proxiesAPI } from '@/api/admin'
+import { accountsAPI, channelMonitorAPI, groupsAPI, proxiesAPI } from '@/api/admin'
+import type { GroupMonitorSummary } from '@/api/admin/channelMonitor'
+import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
+import { extractApiErrorMessage } from '@/utils/apiError'
+import { useAppStore } from '@/stores/app'
+import MonitorFormDialog from '@/components/admin/monitor/MonitorFormDialog.vue'
 import type { Account, AccountListItem, AccountPlatform, AccountType, AdminGroup, ClaudeModel, GroupPlatform, Proxy as AccountProxy } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -417,6 +437,48 @@ const epLocale = computed(() => (locale.value === 'zh' ? zhCn : enUs))
 const isNarrow = useMediaQuery('(max-width: 960px)')
 
 const navigatorDrawer = ref(false)
+const appStore = useAppStore()
+const monitorEnabled = computed(() => !!appStore.cachedPublicSettings && isChannelMonitorV1Mode())
+const monitorGroup = ref<AdminGroup | null>(null)
+// undefined hides V1 controls. null means the status is not known yet.
+const groupMonitors = ref<Map<string, GroupMonitorSummary[]> | null>()
+const monitorStatus = computed(() => {
+  if (!groupMonitors.value) return groupMonitors.value
+  const status = new Map<string, boolean>()
+  for (const [name, monitors] of groupMonitors.value) {
+    status.set(name, monitors.some(monitor => monitor.enabled))
+  }
+  return status
+})
+let statusRequest = 0
+
+async function loadMonitorStatus() {
+  const request = ++statusRequest
+  if (!monitorEnabled.value) {
+    monitorGroup.value = null
+    groupMonitors.value = undefined
+    return
+  }
+  groupMonitors.value ??= null
+  try {
+    const status = await channelMonitorAPI.groupStatus()
+    if (request === statusRequest) groupMonitors.value = new Map(Object.entries(status))
+  } catch {
+    if (request === statusRequest) groupMonitors.value = null
+  }
+}
+
+function onMonitorDeleted(id: number) {
+  const name = selectedGroup.value?.name.trim()
+  if (name && groupMonitors.value) {
+    const remaining = groupMonitors.value.get(name)?.filter(item => item.id !== id)
+    if (remaining?.length) groupMonitors.value.set(name, remaining)
+    else groupMonitors.value.delete(name)
+  }
+  void loadMonitorStatus()
+}
+
+watch(monitorEnabled, loadMonitorStatus)
 const groups = ref<AdminGroup[]>([])
 const proxies = ref<AccountProxy[]>([])
 const groupsLoading = ref(false)
@@ -570,6 +632,7 @@ async function loadAccounts() {
 }
 
 async function refreshWorkspace() {
+  void loadMonitorStatus()
   await Promise.all([loadGroups(), loadCounts(), loadAccounts()])
 }
 
@@ -701,6 +764,11 @@ async function handleGroupAction(command: string, payload?: number | boolean) {
   const group = selectedGroup.value
   if (!group) return
 
+  if (command === 'add-monitor') {
+    if (monitorEnabled.value) monitorGroup.value = group
+    return
+  }
+
   if (command === 'toggle-exclusive') {
     try {
       await groupsAPI.update(group.id, { is_exclusive: Boolean(payload) })
@@ -755,17 +823,27 @@ async function handleGroupAction(command: string, payload?: number | boolean) {
     return
   }
   if (command === 'delete') {
-    await ElMessageBox.confirm(
-      t('resourcePool.messages.deleteGroupWarning', { name: group.name }),
-      t('resourcePool.messages.deleteGroupTitle'),
-      {
-        type: 'warning',
-        confirmButtonText: t('common.delete'),
-        cancelButtonText: t('common.cancel')
-      }
-    )
-    await groupsAPI.delete(group.id)
-    await Promise.all([loadGroups(), loadCounts()])
+    try {
+      await ElMessageBox.confirm(
+        t('resourcePool.messages.deleteGroupWarning', { name: group.name }),
+        t('resourcePool.messages.deleteGroupTitle'),
+        {
+          type: 'warning',
+          confirmButtonText: t('common.delete'),
+          cancelButtonText: t('common.cancel')
+        }
+      )
+    } catch {
+      return
+    }
+    try {
+      await groupsAPI.deleteResourcePool(group.id)
+    } catch (error) {
+      ElMessage.error(extractApiErrorMessage(error, t('common.error')))
+      return
+    }
+    groupMonitors.value?.delete(group.name.trim())
+    await Promise.all([loadGroups(), loadCounts(), loadMonitorStatus()])
     await applySelection({ scope: 'all' })
     ElMessage.success(t('resourcePool.messages.groupDeleted'))
   }

@@ -918,10 +918,14 @@ func (h *GroupHandler) Delete(c *gin.Context) {
 		return
 	}
 
+	ctx := c.Request.Context()
+	if c.Query("delete_monitors") == "true" {
+		ctx = service.WithGroupMonitorDeletion(ctx)
+	}
 	if h.isSimpleMode() {
-		err = h.adminService.DeleteGroupIfEmpty(c.Request.Context(), groupID)
+		err = h.adminService.DeleteGroupIfEmpty(ctx, groupID)
 	} else {
-		err = h.adminService.DeleteGroup(c.Request.Context(), groupID)
+		err = h.adminService.DeleteGroup(ctx, groupID)
 	}
 	if err != nil {
 		response.ErrorFrom(c, err)

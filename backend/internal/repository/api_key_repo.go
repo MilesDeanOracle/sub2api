@@ -42,8 +42,32 @@ func (r *apiKeyRepository) activeQuery() *dbent.APIKeyQuery {
 	return r.client.APIKey.Query().Where(apikey.DeletedAtIsNil())
 }
 
+func (r *apiKeyRepository) WithMonitorKeyLock(ctx context.Context, userID int64, name string, save func(context.Context, []service.APIKey) error) error {
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.User.Query().Where(user.IDEQ(userID)).ForUpdate().OnlyID(ctx); err != nil {
+		return err
+	}
+	rows, err := tx.APIKey.Query().Where(apikey.UserIDEQ(userID), apikey.NameEQ(name), apikey.DeletedAtIsNil()).
+		Limit(2).ForUpdate().All(ctx)
+	if err != nil {
+		return err
+	}
+	matches := make([]service.APIKey, 0, len(rows))
+	for _, row := range rows {
+		matches = append(matches, *apiKeyEntityToService(row))
+	}
+	if err := save(dbent.NewTxContext(ctx, tx), matches); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) error {
-	builder := r.client.APIKey.Create().
+	builder := clientFromContext(ctx, r.client).APIKey.Create().
 		SetUserID(key.UserID).
 		SetKey(key.Key).
 		SetName(key.Name).
@@ -615,7 +639,7 @@ func (r *apiKeyRepository) VerifyOwnership(ctx context.Context, userID int64, ap
 }
 
 func (r *apiKeyRepository) CountByUserID(ctx context.Context, userID int64) (int64, error) {
-	count, err := r.activeQuery().Where(apikey.UserIDEQ(userID)).Count(ctx)
+	count, err := clientFromContext(ctx, r.client).APIKey.Query().Where(apikey.DeletedAtIsNil(), apikey.UserIDEQ(userID)).Count(ctx)
 	return int64(count), err
 }
 

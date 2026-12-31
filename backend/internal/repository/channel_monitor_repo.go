@@ -35,6 +35,25 @@ func NewChannelMonitorRepository(client *dbent.Client, db *sql.DB) service.Chann
 	return &channelMonitorRepository{client: client, db: db}
 }
 
+func (r *channelMonitorRepository) GroupStatus(ctx context.Context) (map[string][]service.GroupMonitorSummary, error) {
+	rows, err := r.client.ChannelMonitor.Query().Where(channelmonitor.GroupNameNEQ("")).
+		Order(dbent.Asc(channelmonitor.FieldID)).
+		Select(channelmonitor.FieldID, channelmonitor.FieldGroupName, channelmonitor.FieldName,
+			channelmonitor.FieldPrimaryModel, channelmonitor.FieldEnabled).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	status := make(map[string][]service.GroupMonitorSummary)
+	for _, row := range rows {
+		if name := strings.TrimSpace(row.GroupName); name != "" {
+			status[name] = append(status[name], service.GroupMonitorSummary{
+				ID: row.ID, Name: row.Name, PrimaryModel: row.PrimaryModel, Enabled: row.Enabled,
+			})
+		}
+	}
+	return status, nil
+}
+
 // ---------- CRUD ----------
 
 func (r *channelMonitorRepository) Create(ctx context.Context, m *service.ChannelMonitor) error {

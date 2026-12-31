@@ -25,8 +25,9 @@ type sqlExecutor interface {
 }
 
 type groupRepository struct {
-	client *dbent.Client
-	sql    sqlExecutor
+	client            *dbent.Client
+	sql               sqlExecutor
+	unscheduleMonitor func(int64)
 }
 
 // lockLiveGroups makes account-group inserts participate in the same row-lock
@@ -897,14 +898,14 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 
 	// Lock the group row to avoid concurrent writes while we cascade.
 	// 这里使用 exec.QueryContext 手动扫描，确保同一事务内加锁并能区分"未找到"与其他错误。
-	rows, err := exec.QueryContext(ctx, "SELECT id, subscription_type FROM groups WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", id)
+	rows, err := exec.QueryContext(ctx, "SELECT id, subscription_type, name FROM groups WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", id)
 	if err != nil {
 		return nil, err
 	}
 	var lockedID int64
-	var subscriptionType string
+	var subscriptionType, groupName string
 	if rows.Next() {
-		if err := rows.Scan(&lockedID, &subscriptionType); err != nil {
+		if err := rows.Scan(&lockedID, &subscriptionType, &groupName); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -976,6 +977,21 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 		return nil, err
 	}
 
+	// Match the pool header by group_name only. The database cascades history,
+	// daily rollups and anomalies. Never match the monitor's display name.
+	var deletedMonitorIDs []int64
+	if name := strings.TrimSpace(groupName); name != "" && service.GroupMonitorDeletionRequested(ctx) {
+		// Match strings.TrimSpace for legacy group labels, including full-width spaces.
+		const spaces = " \t\n\r\f\v\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+		err := scanSingleRow(ctx, exec, `WITH removed AS (
+			DELETE FROM channel_monitors WHERE btrim(group_name, $2) = $1 RETURNING id
+		) SELECT COALESCE(array_agg(id), '{}'::bigint[]) FROM removed`,
+			[]any{name, spaces}, pq.Array(&deletedMonitorIDs))
+		if err != nil {
+			return nil, fmt.Errorf("delete resource pool monitors: %w", err)
+		}
+	}
+
 	// 5. Soft-delete group itself.
 	if _, err := txClient.Group.Delete().Where(group.IDEQ(id)).Exec(ctx); err != nil {
 		return nil, err
@@ -1007,6 +1023,11 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
 			return nil, err
+		}
+		if r.unscheduleMonitor != nil {
+			for _, monitorID := range deletedMonitorIDs {
+				r.unscheduleMonitor(monitorID)
+			}
 		}
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventGroupChanged, nil, &id, nil); err != nil {

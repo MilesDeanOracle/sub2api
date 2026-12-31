@@ -160,17 +160,25 @@
                   @click="$emit('select', { scope: 'group', groupId: group.id })"
                 >
                   <!-- Left: Status Dot + Name + Multiplier Tag -->
-                  <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1 pr-2">
+                  <div
+                    class="flex flex-wrap items-center min-w-0 flex-1"
+                    :class="monitorStatus === undefined ? 'gap-2 pr-2' : 'gap-1 pr-1'"
+                  >
                     <!-- Status Indicator with Ring -->
                     <span
                       :class="group.status === 'active' ? 'bg-emerald-500 shadow-emerald-500/40' : 'bg-slate-400'"
                       class="w-2 h-2 rounded-full shrink-0 shadow-sm"
                     ></span>
 
-                    <span class="truncate font-medium text-slate-800 dark:text-slate-200" :title="group.name">
+                    <span class="truncate font-medium text-slate-800 dark:text-slate-200" :class="{ 'max-w-[calc(100%-0.75rem)]': monitorStatus !== undefined }" :title="group.name">
                       {{ group.name }}
                     </span>
 
+                    <span
+                      v-if="monitorStatus !== undefined"
+                      class="rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                      :class="monitorBadge(group.name).tone"
+                    >{{ t(monitorBadge(group.name).label) }}</span>
                     <Badge variant="multiplier" class="min-w-0 max-w-full whitespace-normal break-all">
                       {{ group.rate_multiplier ?? 1 }}x
                     </Badge>
@@ -234,9 +242,28 @@ import type { AdminGroup, GroupPlatform } from '@/types'
 type PoolSelection = { scope: 'all' | 'ungrouped' | 'issues' | 'group'; groupId?: number }
 type StatusFilter = 'all' | 'active' | 'issue'
 
-const props = defineProps<{ groups: AdminGroup[]; scope: PoolSelection['scope']; groupId?: number; allCount: number; ungroupedCount: number; limitedCount?: number; loading?: boolean }>()
+const props = defineProps<{
+  groups: AdminGroup[]
+  scope: PoolSelection['scope']
+  groupId?: number
+  allCount: number
+  ungroupedCount: number
+  limitedCount?: number
+  loading?: boolean
+  monitorStatus?: Map<string, boolean> | null
+}>()
 defineEmits<{ select: [selection: PoolSelection]; create: []; refresh: [] }>()
 const { t } = useI18n()
+
+function monitorBadge(name: string) {
+  const enabled = props.monitorStatus?.get(name.trim())
+  if (enabled) return { label: 'resourcePool.monitor.active', tone: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200' }
+  if (enabled === false) return { label: 'resourcePool.monitor.stopped', tone: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200' }
+  return {
+    label: props.monitorStatus ? 'resourcePool.monitor.none' : 'resourcePool.monitor.unknown',
+    tone: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+  }
+}
 
 const search = ref('')
 const statusFilter = ref<StatusFilter>('all')

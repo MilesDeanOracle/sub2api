@@ -14,6 +14,17 @@ var (
 	ErrGroupNotEmpty = infraerrors.Conflict("GROUP_NOT_EMPTY", "group contains accounts")
 )
 
+type groupMonitorDeletionKey struct{}
+
+// Only the resource pool confirmation includes permanent monitor deletion.
+func WithGroupMonitorDeletion(ctx context.Context) context.Context {
+	return context.WithValue(ctx, groupMonitorDeletionKey{}, true)
+}
+
+func GroupMonitorDeletionRequested(ctx context.Context) bool {
+	return ctx.Value(groupMonitorDeletionKey{}) == true
+}
+
 type GroupRepository interface {
 	Create(ctx context.Context, group *Group) error
 	GetByID(ctx context.Context, id int64) (*Group, error)

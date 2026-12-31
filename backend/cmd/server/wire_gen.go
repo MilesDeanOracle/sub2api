@@ -213,7 +213,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	dashboardService := service.NewDashboardService(usageLogRepository, dashboardAggregationRepository, dashboardStatsCache, configConfig)
 	dashboardAggregationService := service.ProvideDashboardAggregationService(dashboardAggregationRepository, timingWheelService, leaderLockCache, db, configConfig, settingRepository)
 	dashboardHandler := admin.NewDashboardHandler(dashboardService, dashboardAggregationService)
-	adminGroupRepository := repository.NewAdminGroupRepository(client, db)
+	adminGroupRepository := repository.ProvideAdminGroupRepository(client, db, channelMonitorService)
 	adminAccountRepository := repository.NewAdminAccountRepository(client, db, schedulerCache)
 	userUsageAnalyticsReader := repository.ProvideUserUsageAnalyticsReader(usageLogRepository)
 	proxyExitInfoProber := repository.NewProxyExitInfoProber(configConfig)

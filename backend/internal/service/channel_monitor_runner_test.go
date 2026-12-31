@@ -341,6 +341,14 @@ func TestSchedule_RepairedAPIKeyCanBeScheduled(t *testing.T) {
 	stoppedWithin(t, r, 3*time.Second)
 }
 
+func TestChannelMonitorRunnerRetiresDeletedMonitor(t *testing.T) {
+	r := newRunnerForTest(&stubMonitorSvc{loadErr: ErrChannelMonitorNotFound})
+	r.Start()
+	defer r.Stop()
+	r.Schedule(&ChannelMonitor{ID: 42, Enabled: true, IntervalSeconds: 60})
+	waitFor(t, time.Second, "deleted monitor unscheduled", func() bool { return runnerTaskCount(r) == 0 })
+}
+
 func TestRunOne_DecryptFailureUnschedulesTask(t *testing.T) {
 	svc := &stubMonitorSvc{
 		runCalled: make(chan int64, 1),
