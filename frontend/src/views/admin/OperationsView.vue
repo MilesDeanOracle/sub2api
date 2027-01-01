@@ -47,18 +47,18 @@
         <div v-else class="overflow-x-auto">
           <table class="w-full whitespace-nowrap text-left text-sm">
             <thead class="text-xs text-gray-500"><tr>
+              <th class="p-2">{{ t('operations.alias') }}</th>
               <th class="p-2">{{ t('operations.upstreamAddress') }}</th>
               <th class="p-2">{{ t('operations.accountCount') }}</th><th class="p-2">{{ t('operations.balance') }}</th>
-              <th class="p-2">{{ t('common.status') }}</th><th class="p-2">{{ t('operations.queriedAt') }}</th>
             </tr></thead>
-            <tbody :class="{ 'select-none blur-sm': !balancesVisible }" :inert="balancesVisible ? undefined : true" :aria-hidden="!balancesVisible"><tr v-for="row in balanceRows" :key="row.base_url" class="border-t border-gray-100 dark:border-dark-700">
+            <tbody :class="{ 'select-none blur-sm': !balancesVisible }" :inert="balancesVisible ? undefined : true" :aria-hidden="!balancesVisible"><tr v-for="row in balances" :key="row.base_url" class="border-t border-gray-100 dark:border-dark-700">
+              <td class="max-w-56 truncate p-2 font-medium" :title="row.alias">{{ row.alias || '—' }}</td>
               <td class="p-2 font-mono text-xs">
                 <a :href="row.base_url" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline dark:text-blue-400">{{ row.base_url }}</a>
               </td>
               <td class="p-2 tabular-nums">{{ row.account_count }}</td>
-              <td class="p-2 tabular-nums" :class="isLowBalance(row) ? 'font-semibold text-red-600 dark:text-red-400' : ''">{{ row.status === 'ok' && row.balance != null ? `${row.balance.toFixed(4)} ${row.unit}` : '—' }}</td>
-              <td class="p-2" :class="row.status === 'ok' ? 'text-green-600' : 'text-amber-600'">{{ row.status === 'ok' ? t('operations.success') : balanceErrorLabel(row) }}</td>
-              <td class="whitespace-nowrap p-2 text-xs text-gray-500">{{ row.queried_at ? new Date(row.queried_at).toLocaleString() : '—' }}</td>
+              <td v-if="row.status === 'ok' && row.balance != null" class="p-2 tabular-nums" :class="isLowBalance(row) ? 'font-semibold text-red-600 dark:text-red-400' : ''">{{ row.balance.toFixed(4) }} {{ row.unit }}</td>
+              <td v-else class="p-2 text-amber-600 dark:text-amber-400">{{ balanceErrorLabel(row) }}</td>
             </tr></tbody>
           </table>
         </div>
@@ -151,8 +151,6 @@ async function loadUsage() {
   usageLoading.value = false
 }
 const balances = ref<UpstreamBalance[]>([])
-// 余额表格仅展示查询成功的上游；failed / unsupported 的行不显示
-const balanceRows = computed(() => balances.value.filter(row => row.status === 'ok'))
 const balancesVisible = ref(false)
 const balanceLoading = ref(false)
 const balanceError = ref('')

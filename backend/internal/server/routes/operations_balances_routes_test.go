@@ -29,9 +29,16 @@ func TestOperationsBalanceRouteDoesNotResolveAsAccountID(t *testing.T) {
 	account := adminhandler.NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	r := gin.New()
 	registerAccountRoutes(r.Group("/api/v1/admin"), &handler.Handlers{Admin: &handler.AdminHandlers{Account: account}}, middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }))
+	for _, path := range []string{"operations-balances", "operations-funds"} {
+		svc.listed = false
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/admin/accounts/"+path, nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.True(t, svc.listed)
+		require.JSONEq(t, `{"code":0,"message":"success","data":{"items":[]}}`, w.Body.String())
+	}
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/admin/accounts/operations-balances", nil))
-	require.Equal(t, 200, w.Code, w.Body.String())
-	require.True(t, svc.listed)
-	require.JSONEq(t, `{"code":0,"message":"success","data":{"items":[]}}`, w.Body.String())
+	r.ServeHTTP(w, httptest.NewRequest("PUT", "/api/v1/admin/accounts/operations-funds", nil))
+	require.Equal(t, 400, w.Code)
+	require.Contains(t, w.Body.String(), "fund monitoring change")
 }

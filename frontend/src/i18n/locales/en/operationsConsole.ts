@@ -111,6 +111,8 @@ export default {
   defaultPrompt: 'Generate a complete runnable single-file HTML animation of a pelican riding a bicycle using inline SVG, CSS and JavaScript. Show clear pedaling and wheel movement with a coordinated responsive background. Do not depend on external resources. Output only the complete HTML, without explanations or code fences.',
   title: 'Operations Console', wall: 'Pelican Wall', config: 'Configuration', back: 'Back to administration', subtitle: 'Performance monitoring and user rewards',
   groupCache: 'Group Cache',
+  fundMonitoring: 'Fund Monitoring',
+  fundMonitoringHint: 'Accounts share a group by Base URL, ignoring trailing /v1 and slashes. Select one representative per group to query upstream balances in Finance using its API key. Changing representatives leaves account settings untouched.',
   groupCacheHint: 'Set the minimum cache hit rate each group discloses in the public snapshot.',
   groupCacheRule: 'Cumulative cache hit rate and the token details are real values. Floor is the minimum rate disclosed publicly: once a group is enabled, each window (cumulative, last 7 days, last 24 hours) whose real rate is below the floor is returned at the floor with cache read tokens scaled to match; windows at or above the floor keep their real values.',
   groupCacheUpdatedAt: 'Data loaded at {time}. It does not refresh automatically.',

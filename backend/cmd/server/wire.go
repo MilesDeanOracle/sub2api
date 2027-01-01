@@ -149,6 +149,7 @@ func provideCleanup(
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
+	fundReminder *service.FundReminderService,
 	ollamaCloudUsage *service.OllamaCloudUsageService,
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	auditLog *service.AuditLogService,
@@ -207,6 +208,7 @@ func provideCleanup(
 		channelMonitorV2Aggregator,
 		quotaFlusher,
 		upstreamBillingProbe,
+		fundReminder,
 		ollamaCloudUsage,
 		opencodeGoUsage,
 		auditLog,
@@ -267,6 +269,7 @@ func provideAppLifecycle(
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
+	fundReminder *service.FundReminderService,
 	ollamaCloudUsage *service.OllamaCloudUsageService,
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	auditLog *service.AuditLogService,
@@ -274,6 +277,10 @@ func provideAppLifecycle(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) *AppLifecycle {
+	if fundReminder != nil {
+		fundReminder.Start()
+	}
+
 	type cleanupStep struct {
 		name string
 		fn   func() error
@@ -416,6 +423,12 @@ func provideAppLifecycle(
 		{"ChannelMonitorRunner", func() error {
 			if channelMonitorRunner != nil {
 				channelMonitorRunner.Stop()
+			}
+			return nil
+		}},
+		{"FundReminderService", func() error {
+			if fundReminder != nil {
+				fundReminder.Stop()
 			}
 			return nil
 		}},

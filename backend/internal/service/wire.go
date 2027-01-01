@@ -949,6 +949,7 @@ var ProviderSet = wire.NewSet(
 	NewAccountMaintenanceSettingStore,
 	NewAccountMaintenanceService,
 	ProvideUpstreamBillingProbeService,
+	NewFundReminderService,
 	ProvideOllamaCloudUsageService,
 	ProvideOpenCodeGoUsageService,
 	ProvideSettingService,

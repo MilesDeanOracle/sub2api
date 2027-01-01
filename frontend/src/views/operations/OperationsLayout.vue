@@ -19,6 +19,7 @@ const nav = [
   { path: '/operations/pelican', key: 'wall', icon: 'grid', hint: 'retention' },
   { path: '/operations/config', key: 'config', icon: 'cog', hint: 'pool' },
   { path: '/operations/group-cache', key: 'groupCache', icon: 'database', hint: 'groupCacheHint' },
+  { path: '/operations/fund-monitoring', key: 'fundMonitoring', icon: 'dollar', hint: 'fundMonitoringHint' },
   { path: '/operations/affiliate-rebate', key: 'affiliateRebate', icon: 'users', hint: 'affiliateRebateHint' },
   { path: '/operations/account-maintenance', key: 'accountMaintenance', icon: 'server', hint: 'accountMaintenanceHint' }
 ] as const
@@ -79,7 +80,7 @@ onUnmounted(() => clearInterval(timer))
         </RouterLink>
       </div>
 
-      <nav class="flex flex-wrap gap-1 lg:flex-col" :aria-label="t('operationsConsole.title')">
+      <nav class="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:flex lg:flex-col" :aria-label="t('operationsConsole.title')">
         <RouterLink
           v-for="item in nav"
           :key="item.path"
@@ -90,7 +91,7 @@ onUnmounted(() => clearInterval(timer))
           <Icon :name="item.icon" size="sm" />
           <span>{{ t(`operationsConsole.${item.key}`) }}</span>
         </RouterLink>
-        <details open class="basis-full lg:basis-auto">
+        <details open class="col-span-full">
           <summary class="cursor-pointer rounded-lg px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50 marker:text-slate-400 dark:text-slate-300 dark:hover:bg-dark-800" :class="{ 'font-medium text-primary-700 dark:text-primary-300': marketingActive }">
             <span class="inline-flex items-center gap-2.5 align-middle"><Icon name="gift" size="sm" /><span>{{ t('operationsConsole.rewards') }}</span></span>
           </summary>

@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 // OperationsBalance contains only remote usage data, never account credentials
 // or the locally tracked quota/balance. One representative key is queried per URL.
 type OperationsBalance struct {
+	Alias        string     `json:"alias"`
 	BaseURL      string     `json:"base_url"`
 	AccountID    int64      `json:"account_id"`
 	AccountName  string     `json:"account_name"`
@@ -49,31 +49,17 @@ func operationsBaseURL(raw string) string {
 	return strings.TrimRight(u.String(), "/")
 }
 
-func (s *AccountTestService) GetOperationsBalances(ctx context.Context, accounts []Account) []OperationsBalance {
-	// Prefer an active account, then the smallest ID, for stable deduplication.
-	accounts = append([]Account(nil), accounts...)
-	sort.SliceStable(accounts, func(i, j int) bool {
-		if (accounts[i].Status == StatusActive) != (accounts[j].Status == StatusActive) {
-			return accounts[i].Status == StatusActive
-		}
-		return accounts[i].ID < accounts[j].ID
-	})
+func (s *AccountTestService) GetOperationsBalances(ctx context.Context, groups []OperationsFundGroup) []OperationsBalance {
 	results := make([]OperationsBalance, 0)
-	representatives := make([]Account, 0)
-	indices := make(map[string]int)
-	for _, account := range accounts {
-		base := operationsBaseURL(account.GetCredential("base_url"))
-		if base == "" || strings.TrimSpace(account.GetCredential("api_key")) == "" {
+	representatives := make([]*Account, 0)
+	for _, group := range groups {
+		account := group.representative
+		if account == nil {
 			continue
 		}
-		if i, ok := indices[base]; ok {
-			results[i].AccountCount++
-			continue
-		}
-		indices[base] = len(results)
 		results = append(results, OperationsBalance{
-			BaseURL: base, AccountID: account.ID, AccountName: account.Name,
-			AccountCount: 1, Status: "failed", Unit: "USD", Kind: "unknown",
+			BaseURL: group.BaseURL, Alias: group.Alias, AccountID: account.ID, AccountName: account.Name,
+			AccountCount: len(group.Accounts), Status: "failed", Unit: "USD", Kind: "unknown",
 		})
 		representatives = append(representatives, account)
 	}
@@ -81,12 +67,11 @@ func (s *AccountTestService) GetOperationsBalances(ctx context.Context, accounts
 	g.SetLimit(4)
 	for i := range results {
 		g.Go(func() error {
-			s.queryOperationsBalance(groupCtx, representatives[i], &results[i])
+			s.queryOperationsBalance(groupCtx, *representatives[i], &results[i])
 			return nil
 		})
 	}
 	_ = g.Wait()
-	sort.Slice(results, func(i, j int) bool { return results[i].BaseURL < results[j].BaseURL })
 	return results
 }
 
